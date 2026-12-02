@@ -38,7 +38,17 @@ const ASK = {
   openExternal: 'abrir una aplicación de tu compu',
   'storage-access': 'usar sus cookies en este sitio',
   'top-level-storage-access': 'usar sus cookies en este sitio',
+  'fileSystem:write': 'guardar cambios en archivos de tu compu',
 };
+
+/* Leer un archivo que la persona le dio a la página (soltándolo encima o
+   eligiéndolo en el diálogo) es lo que ella quiso: Chrome lo concede sin
+   preguntar. Electron lo consulta como 'fileSystem' con fileAccessType
+   'readable', y negado, `getAsFileSystemHandle()` + `getFile()` fallaba con
+   NotAllowedError: react-dropzone (ElevenLabs y tantos chats de IA) lee lo
+   soltado por ese camino, y el adjunto no llegaba nunca. Escribir en el
+   archivo sí se pregunta, como en Chrome. */
+const fileWrite = (details) => details?.fileAccessType === 'writable';
 
 /* Abrir una aplicación (mailto:, zoommtg:, spotify:…) se pregunta y se
    recuerda POR ESQUEMA: «sí» a un mailto: no habilita nada más. Antes era un
@@ -191,10 +201,11 @@ function createWeb(ctx, { partition = 'persist:prism', private: priv = false } =
        selector propio, más abajo (setDisplayMediaRequestHandler): acá solo se
        le abre la puerta. Negado acá, ni aparecía, y Meet no podía presentar. */
     if (permission === 'display-capture' || (permission === 'media' && !(details?.mediaTypes || []).length)) return callback(true);
+    if (permission === 'fileSystem' && !fileWrite(details)) return callback(true);
     const origin = omni.originOf(details?.requestingUrl || wc?.getURL?.());
     if (!origin) return callback(false);
 
-    let keys = permission === 'media' ? mediaKeys(details) : [permission];
+    let keys = permission === 'media' ? mediaKeys(details) : permission === 'fileSystem' ? ['fileSystem:write'] : [permission];
     let label = null;
     if (permission === 'openExternal') {
       const scheme = schemeOf(details?.externalURL);
@@ -228,6 +239,7 @@ function createWeb(ctx, { partition = 'persist:prism', private: priv = false } =
       const k = details?.mediaType === 'video' ? 'camera' : details?.mediaType === 'audio' ? 'microphone' : null;
       return !!k && stateOf(wc, origin, k) === 'granted';
     }
+    if (permission === 'fileSystem') return !fileWrite(details) || stateOf(wc, origin, 'fileSystem:write') === 'granted';
     return stateOf(wc, origin, permission) === 'granted';
   });
 

@@ -941,7 +941,7 @@ const PERM_NAMES = {
   camera: 'Cámara', microphone: 'Micrófono', geolocation: 'Ubicación', notifications: 'Notificaciones',
   'clipboard-read': 'Portapapeles', midi: 'MIDI', midiSysex: 'MIDI (control)', 'idle-detection': 'Actividad',
   'window-management': 'Ventanas', openExternal: 'Abrir aplicaciones', 'storage-access': 'Cookies de terceros',
-  'top-level-storage-access': 'Cookies de terceros',
+  'top-level-storage-access': 'Cookies de terceros', 'fileSystem:write': 'Guardar en archivos',
 };
 // Abrir aplicaciones se recuerda por esquema (src/web.cjs): «openExternal:zoommtg».
 const permName = (k) => PERM_NAMES[k] || (k.startsWith('openExternal:') ? `Abrir «${k.slice(13)}:»` : k);

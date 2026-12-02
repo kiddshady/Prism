@@ -202,6 +202,7 @@ const PERM_LABEL = {
   openExternal: ['external', 'Abrir aplicaciones'],
   'storage-access': ['passKey', 'Cookies de terceros'],
   'top-level-storage-access': ['passKey', 'Cookies de terceros'],
+  'fileSystem:write': ['file', 'Guardar en archivos'],
 };
 
 function siteInfo() {

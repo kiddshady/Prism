@@ -344,6 +344,12 @@ el instalador le saca a `file://` el privilegio de leer otros archivos.
 - **xterm pone su CSS después del nuestro.** Sus reglas del cursor llevan la
   clase de la terminal (`.xterm-dom-renderer-owner-N`): las de terminal.css
   suman `.pr-term__screen .xterm` para ganarles.
+- **Un archivo soltado se lee por `fileSystem`.** react-dropzone (ElevenLabs y
+  muchos chats de IA) lee lo soltado con `getAsFileSystemHandle()` +
+  `getFile()`, y Electron lo consulta en el chequeo de permisos como
+  `fileSystem` con `fileAccessType: 'readable'` y la ruta. Negado (como todo
+  permiso desconocido), `getFile()` tiraba NotAllowedError y el adjunto no
+  llegaba. Leer se concede, como en Chrome; escribir se pregunta.
 
 ---
 

@@ -27,6 +27,7 @@ const ICON = {
   camera: 'camera', microphone: 'mic', geolocation: 'location', notifications: 'bell',
   'clipboard-read': 'copy', midi: 'music', midiSysex: 'music', 'idle-detection': 'clock',
   'window-management': 'window', openExternal: 'external', 'storage-access': 'passKey', 'top-level-storage-access': 'passKey',
+  'fileSystem:write': 'file',
 };
 
 const pretty = (origin) => String(origin || '').replace(/^https:\/\//, '');
