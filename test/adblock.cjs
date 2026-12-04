@@ -31,16 +31,33 @@ async function until(fn, ms = 6000) {
 }
 
 /* ── La red de mentira ───────────────────────────────────────────────────── */
-let red = 'sin';   // sin · ok · 429 · nueva
+let red = 'sin';   // sin · ok · 429 · nueva · scriptlets
 let pedidosALaRed = 0;
 async function fakeFetch(url) {
   pedidosALaRed++;
   if (red === 'sin') throw new Error('net::ERR_INTERNET_DISCONNECTED');
-  if (url.endsWith('resources.json')) return new Response('{"redirects":[],"scriptlets":[]}');
+  if (url.endsWith('resources.json')) return new Response(red === 'scriptlets' ? RECURSOS : '{"redirects":[],"scriptlets":[]}');
   if (red === '429' && url.endsWith('easyprivacy.txt')) return new Response('429: Too Many Requests', { status: 429 });
-  if (url.endsWith('/easylist.txt')) return new Response(red === 'nueva' ? '/nuevo/\n' : '/ads/\n');
+  if (url.endsWith('/easylist.txt')) {
+    if (red === 'nueva') return new Response('/nuevo/\n');
+    if (red === 'scriptlets') return new Response('/ads/\n127.0.0.1##+js(marca-a)\n127.0.0.1##+js(marca-b)\n');
+    return new Response('/ads/\n');
+  }
   return new Response('! vacía\n');
 }
+
+/* Dos scriptlets que comparten un ayudante con una clase, como los de uBlock
+   (ArglistParser). Ghostery arma cada uno con su propia copia del ayudante:
+   corridos en el mismo ámbito, el segundo no llegaba a correr (Pinterest,
+   dic 2026). */
+const RECURSOS = JSON.stringify({
+  redirects: [],
+  scriptlets: [
+    { name: 'ayudante.js', aliases: [], dependencies: [], body: 'class Ayudante { marcar(k) { document.documentElement.dataset[k] = "1"; } }' },
+    { name: 'marca-a.js', aliases: [], dependencies: ['ayudante.js'], body: 'function () { new Ayudante().marcar("a"); }' },
+    { name: 'marca-b.js', aliases: [], dependencies: ['ayudante.js'], body: 'function () { new Ayudante().marcar("b"); }' },
+  ],
+});
 
 /* ── El sitio: una página que pide tres cosas ────────────────────────────── */
 const hits = new Set();
@@ -101,6 +118,15 @@ app.whenReady().then(async () => {
   ok('pero el caché vencido no se borra', fs.existsSync(cacheFile));
   llego = await llegaron();
   ok('y bloquea con él mientras tanto', ab.ready && !llego.includes('viejo') && llego.includes('ok'), llego.join());
+
+  console.log('\n5. Scriptlets que comparten un ayudante');
+  red = 'scriptlets';
+  ok('las listas con scriptlets entran', (await ab.refresh()) === true && !ab.error, ab.error);
+  await win.loadURL(`${BASE}/`);
+  const marcas = () => win.webContents.executeJavaScript('Object.keys(document.documentElement.dataset).sort().join()');
+  await until(async () => (await marcas()) === 'a,b', 4000);
+  const vistas = await marcas();
+  ok('corren los dos, cada uno en su ámbito', vistas === 'a,b', vistas);
 
   console.log(`\n═══ ${pass} ok · ${fail} fallas ═══`);
   server.close();

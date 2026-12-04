@@ -89,6 +89,31 @@ function createAdblock(ctx, { cacheFile, fetch = netFetch, retry = RETRY }) {
     windows.tabOf(wcId)?.w.tabs.countBlocked(wcId);
   }
 
+  /* Ghostery corre cada scriptlet de uBlock como un script suelto en el
+     ámbito global de la página. Cada uno trae sus propias copias de las
+     funciones auxiliares (safeSelf, proxyApplyFn…) y algunos una
+     `class ArglistParser`: el segundo que la declara tira SyntaxError, y las
+     funciones pisan a las del anterior. En Pinterest dos scriptlets
+     interceptan Storage.prototype.setItem; con proxyApplyFn compartido, cada
+     trampa terminaba llamando a la otra hasta desbordar la pila, React caía
+     y la página quedaba en blanco debajo del encabezado (dic 2026). uBlock
+     los corre todos en un mismo ámbito cerrado; acá cada uno va en el suyo.
+     Y si un scriptlet falla, que no deje una promesa rechazada en el proceso
+     principal. */
+  const isolate = (code) => `(function () {\n${code}\n})();`;
+  function isolated(event) {
+    const wc = event.sender;
+    return {
+      frameId: event.frameId,
+      processId: event.processId,
+      senderFrame: event.senderFrame,
+      sender: {
+        insertCSS: (css, opts) => wc.insertCSS(css, opts),
+        executeJavaScript: (code, gesture) => wc.executeJavaScript(isolate(code), gesture).catch(() => {}),
+      },
+    };
+  }
+
   /** Le pone a un motor los manejadores propios (contar, apagar por sitio). */
   function wrap(engine) {
     const orig = {
@@ -115,7 +140,7 @@ function createAdblock(ctx, { cacheFile, fetch = netFetch, retry = RETRY }) {
       const wc = event.sender;
       const top = windows.tabOf(wc?.id)?.tab;
       if (!ctx.settings.adblock || (top && isAllowed(top.url))) return undefined;
-      return orig.cosmetic(event, url, msg);
+      return orig.cosmetic(isolated(event), url, msg);
     };
     return engine;
   }
