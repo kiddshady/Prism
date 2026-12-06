@@ -54,6 +54,14 @@ Le da a la terminal su PowerShell en una pseudoconsola. Se usa tal cual,
 desde node_modules (fuera del asar), sin modificar sus archivos.
 
 
+Inter
+-----
+Archivos:  renderer/fonts/inter-opsz-wght-normal.woff2
+Licencia:  SIL Open Font License 1.1
+Texto:     renderer/fonts/Inter-LICENSE.txt
+Copyright: Copyright 2016 The Inter Project Authors
+
+
 Roboto Mono
 -----------
 Archivos:  renderer/fonts/roboto-mono-*.woff2

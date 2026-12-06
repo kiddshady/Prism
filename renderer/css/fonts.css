@@ -22,6 +22,19 @@
    del paquete original, no escritos a mano.
    ═══════════════════════════════════════════════════════════════════════════ */
 
+/* ── Inter · SIL Open Font License 1.1 ────────────────────────────────────────
+   Toda la interfaz. Variable (peso y tamaño óptico) y entera, sin partir: los
+   títulos de las pestañas vienen en cualquier alfabeto. Hasta la 1.23.5 salía
+   de la que hubiera instalada en Windows, y sin ella quedaba Segoe UI.
+   `block` y no `swap`: se lee del disco, y con swap se vería el cambio. */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: block;
+  src: url('../fonts/inter-opsz-wght-normal.woff2') format('woff2');
+}
+
 /* ── Roboto Mono · SIL Open Font License 1.1 ──────────────────────────────────
    La licencia está en renderer/fonts/Roboto-Mono-LICENSE.txt y tiene que
    viajar con la fuente en cualquier app que la distribuya. */

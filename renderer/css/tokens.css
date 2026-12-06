@@ -179,8 +179,7 @@
   --op-font: 'Inter', 'Inter Variable', 'Segoe UI Variable Text', 'Segoe UI',
              system-ui, -apple-system, sans-serif;
   /* --op-mono vive arriba, entre las perillas: es lo que más se cambia por app.
-     La sans todavía sale del sistema — si querés fijarla, empaquetala en
-     fonts.css igual que la mono y sumale su token acá. */
+     Inter viaja con la app (fonts.css); lo demás es el respaldo. */
 
   --op-fs-10:  10px;   /* eyebrow / versalitas */
   --op-fs-11:  11px;   /* metadatos, statusbar */

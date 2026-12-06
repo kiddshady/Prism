@@ -154,7 +154,7 @@ const CSS = `
     border: 0; border-radius: 999px; margin: 0;
     background: rgb(20 20 22 / .88); color: #ececec;
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1), 0 6px 18px rgb(0 0 0 / .35), 0 1px 3px rgb(0 0 0 / .3);
-    font: 500 12px/1 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    font: 500 12px/1 Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
     cursor: pointer; user-select: none; -webkit-user-select: none;
     opacity: 0; transform: translateX(6px); pointer-events: none;
     transition: opacity .16s cubic-bezier(.65,0,.35,1), transform .18s cubic-bezier(.16,1,.3,1), background-color .11s cubic-bezier(.33,1,.68,1);

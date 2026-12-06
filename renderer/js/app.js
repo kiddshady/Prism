@@ -137,6 +137,8 @@ async function boot() {
     api.downloads.list(),
     api.downloads.dir(),
     api.update.state(),
+    // La barra de favoritos y las pestañas miden texto: con la fuente ya cargada.
+    document.fonts.load(`13px 'Inter'`).catch(() => {}),
   ]);
   S.update = update || S.update;
   S.info = info;

@@ -60,8 +60,9 @@ ok('todos los .woff2 referenciados existen', faltan.length === 0, faltan.join(',
 // navegador engorda el 400 a mano y en una monoespaciada se nota.
 const pesos = [...fontsCss.matchAll(/font-weight:\s*(\d+)/g)].map((m) => m[1]);
 ok('declara los pesos 400 y 500', pesos.includes('400') && pesos.includes('500'), [...new Set(pesos)].join(', '));
-ok('la licencia viaja con la fuente (OFL lo exige)',
-  fs.existsSync(path.join(ROOT, 'renderer', 'fonts', 'Roboto-Mono-LICENSE.txt')));
+ok('la licencia viaja con cada fuente (OFL lo exige)',
+  ['Roboto-Mono', 'Inter'].every((f) => fs.existsSync(path.join(ROOT, 'renderer', 'fonts', `${f}-LICENSE.txt`))));
+ok('la interfaz usa Inter, y la trae', /--op-font:\s*'Inter'/.test(fs.readFileSync(path.join(ROOT, 'renderer', 'css', 'tokens.css'), 'utf8')) && /font-family: 'Inter'/.test(fontsCss));
 
 console.log('\n3. El hex de main.cjs coincide con --op-bg');
 const main = fs.readFileSync(path.join(ROOT, 'main.cjs'), 'utf8');
