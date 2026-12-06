@@ -21,6 +21,10 @@ site('bbc.co.uk', 'bbc.co.uk');
 site('kiddshady.github.io', 'kiddshady.github.io');
 site('otro.github.io', 'otro.github.io');
 site('mi-app.vercel.app', 'mi-app.vercel.app');
+site('uno.duckdns.org', 'uno.duckdns.org');
+site('tienda.myshopify.com', 'tienda.myshopify.com');
+site('algo.coop.ar', 'algo.coop.ar');
+site('blog.tumblr.com', 'blog.tumblr.com');
 site('192.168.1.1', '192.168.1.1');
 site('localhost', 'localhost');
 ok('una dirección sin esquema tiene host', V.hostOf('accounts.google.com/login') === 'accounts.google.com');
@@ -41,6 +45,20 @@ ok('todo google.com sirve en accounts', en('https://accounts.google.com/signin')
 ok('nada en un sitio que termina parecido', en('https://evilgoogle.com').length === 0);
 ok('ni en el github.io de otra persona', en('https://otro.github.io').length === 0);
 ok('ni fuera de http(s)', en('file:///C:/google.com').length === 0);
+ok('una de https no se ofrece en la misma página sin cifrar', en('http://accounts.google.com/').length === 0);
+{
+  const vh = V.createVault({ doc: { read: async () => null, write: async () => {} }, ...plain });
+  await vh.load();
+  await vh.save({ title: 'Viejo', password: 'a', urls: ['http://viejo.com'] });
+  await vh.save({ title: 'Router', password: 'b', urls: ['192.168.0.1'] });
+  await vh.save({ title: 'NAS', password: 'c', urls: ['https://192.168.0.9'] });
+  await vh.save({ title: 'Dev', password: 'd', urls: ['https://localhost:3000'] });
+  const n = (u) => vh.findFor(u).length;
+  ok('una guardada en http sirve en http y en https', n('http://viejo.com') === 1 && n('https://viejo.com') === 1);
+  ok('el router guardado sin esquema, también en http', n('http://192.168.0.1') === 1);
+  ok('el que se guardó con https, no', n('http://192.168.0.9') === 0 && n('https://192.168.0.9') === 1);
+  ok('en la compu misma da igual', n('http://localhost:3000') === 1);
+}
 
 console.log('\n3. Guardar, editar, cifrar');
 ok('lo público no lleva la contraseña', !('password' in v.list()[0]) && v.list()[0].hasPassword === true);
@@ -136,6 +154,29 @@ const r1 = await v3.importItems(c.items);
 const r2 = await v3.importItems(c.items);
 ok('la primera suma todo', r1.added === 2 && r1.repeated === 0);
 ok('la segunda no suma nada', r2.added === 0 && r2.repeated === 2 && v3.size === 2);
+
+console.log('\n6b. Restaurar un respaldo trae todo');
+{
+  const nueva = async () => { const x = V.createVault({ doc: { read: async () => null, write: async () => {} }, ...plain }); await x.load(); return x; };
+  const a = await nueva();
+  await a.save({ title: 'Nota uno', note: 'el wifi' });
+  await a.save({ title: 'Nota dos', note: 'la alarma' });
+  await a.save({ kind: 'card', title: 'SUBE', note: 'sin número' });
+  await a.save({ kind: 'card', title: 'Obra social' });
+  await a.save({ title: 'Igual', username: 'fran', password: 'x', urls: ['https://igual.com'], note: 'personal' });
+  const g2 = await a.save({ title: 'Igual', username: 'fran', password: 'x', urls: ['https://igual.com'], note: 'trabajo' });
+  const copia = a.dump();
+  const b = await nueva();
+  const rb = await b.importItems(copia, { whole: true });
+  ok('en una bóveda vacía vuelven los seis', rb.added === 6 && b.size === 6, JSON.stringify(rb));
+  const rb2 = await b.importItems(copia, { whole: true });
+  ok('restaurar otra vez no suma nada', rb2.added === 0 && rb2.repeated === 6 && b.size === 6, JSON.stringify(rb2));
+  await a.remove(g2.id);
+  ok('la borrada vuelve sola, aunque quede otra parecida', (await a.importItems(copia, { whole: true })).added === 1 && a.size === 6);
+  const c1 = a.list().find((it) => it.note === 'personal');
+  await a.save({ id: c1.id, note: 'personal, editada' });
+  ok('una editada después del respaldo no se duplica', (await a.importItems(copia, { whole: true })).added === 0 && a.size === 6);
+}
 
 console.log('\n7. Tarjetas');
 ok('Visa por el 4', V.brandOf('4242 4242 4242 4242') === 'visa');

@@ -316,10 +316,16 @@ function createPasswords(ctx) {
     const step = steps.get(e.sender.id);
     if (!login && step && step.site === site && Date.now() - step.at < STEP_MS) login = step.login;
 
-    const same = vault.findFor(url).filter((it) => V.siteOf(V.hostOf(it.urls[0])) === site);
+    const same = vault.findFor(url);
     const mine = same.filter((it) => V.loginOf(it).toLowerCase() === login.toLowerCase());
     if (mine.some((it) => it.password === password)) return;      // ya está, igual
-    const target = mine[0] || (!login && same.length === 1 ? same[0] : null);
+    /* Actualizar pisa la anterior, así que solo la de este mismo host. El mismo
+       usuario en otro subdominio puede ser otra cuenta (el campus y el webmail
+       de la facu), y perdía su contraseña. Sin usuario a la vista (la página
+       de cambiar la contraseña), la de este host o la única del sitio. */
+    const here = (list) => list.filter((it) => it.urls.some((u) => V.prettyHost(V.hostOf(u)) === V.prettyHost(host)));
+    const unnamed = here(same).length ? here(same) : same;
+    const target = login ? here(mine)[0] : unnamed.length === 1 ? unnamed[0] : null;
 
     offer = { id: ++offerSeq, kind: target ? 'update' : 'save', itemId: target?.id || null, url, host: V.prettyHost(host), site, login, password };
     /* Se espera un poco: casi siempre el envío navega, y la pregunta cae
@@ -511,7 +517,7 @@ function createPasswords(ctx) {
      saltea y nada se pisa. No es una exportación en texto plano: no se
      ofrece borrarlo (lastImport no se toca). */
   async function restore(opened, file) {
-    const res = await vault.importItems(opened.items);
+    const res = await vault.importItems(opened.items, { whole: true });
     changed();
     return { ...res, skipped: 0, file: path.basename(file), backup: true, when: opened.when };
   }

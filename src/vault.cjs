@@ -15,9 +15,9 @@
    ── A qué sitio pertenece una contraseña ──────────────────────────────────
    Al "sitio" del host, no al host exacto: la de accounts.google.com sirve en
    mail.google.com. El sitio es el dominio registrable (google.com,
-   mercadolibre.com.ar). Sin la lista pública de sufijos entera, se cubre lo
-   que importa: los ccTLD de segundo nivel (com.ar, co.uk…) y los hostings
-   donde cada subdominio es de otra persona (github.io, vercel.app…). Ahí el
+   mercadolibre.com.ar). Sale de la lista pública de sufijos (tldts), que sabe
+   de los ccTLD de segundo nivel (com.ar, co.uk…) y de los hostings donde cada
+   subdominio es de otra persona (github.io, vercel.app, duckdns.org…). Ahí el
    sitio es el subdominio: la contraseña de tu-blog.github.io NO se ofrece en
    el-de-otro.github.io.
 
@@ -36,14 +36,12 @@
 
 const crypto = require('crypto');
 const zlib = require('zlib');
+const { getDomain } = require('tldts');
 const T = require('./totp.cjs');
 
 /* ── Sitios ──────────────────────────────────────────────────────────────── */
 
-/** Segundo nivel de los ccTLD que venden dominios "adentro" (com.ar, co.uk…). */
-const SLD = new Set(['com', 'net', 'org', 'gob', 'gov', 'edu', 'co', 'ac', 'mil', 'int', 'nom', 'ltd', 'plc', 'sch', 'or', 'ne', 'go', 'info', 'tur', 'blog', 'web']);
-
-/** Hostings donde cada subdominio es de alguien distinto. */
+/** Hostings donde cada subdominio es de alguien distinto, por si la lista pública no los tiene. */
 const SHARED = [
   'github.io', 'gitlab.io', 'vercel.app', 'netlify.app', 'pages.dev', 'workers.dev', 'web.app',
   'firebaseapp.com', 'herokuapp.com', 'blogspot.com', 'appspot.com', 'azurewebsites.net',
@@ -71,11 +69,21 @@ function siteOf(host) {
   const h = String(host || '').toLowerCase().replace(/\.$/, '');
   if (!h || isIp(h) || !h.includes('.')) return h;
   const shared = SHARED.find((s) => h === s || h.endsWith(`.${s}`));
-  const labels = h.split('.');
-  if (shared) return labels.slice(-(shared.split('.').length + 1)).join('.');
-  const n = labels.length;
-  if (n >= 3 && labels[n - 1].length === 2 && SLD.has(labels[n - 2])) return labels.slice(-3).join('.');
-  return labels.slice(-2).join('.');
+  if (shared) return h.split('.').slice(-(shared.split('.').length + 1)).join('.');
+  return getDomain(h, { allowPrivateDomains: true, extractHostname: false, validateHostname: false }) || h;
+}
+
+const isLoopback = (h) => h === 'localhost' || h.endsWith('.localhost') || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h);
+/** Un aparato de la red (el router, un NAS): ahí el http es lo normal. */
+const isHome = (h) => (!h.includes('.') && !h.includes(':')) || /\.(local|lan|home\.arpa)$/.test(h)
+  || /^(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(h);
+
+/** Una guardada para https no se ofrece en la misma página sin cifrar: en una
+    wifi ajena, cualquiera puede inventar esa página y llevársela. La que se
+    guardó sin esquema cuenta como https, salvo en un aparato de la red. */
+function fitsScheme(saved, page, host) {
+  if (!/^http:/i.test(page) || /^http:/i.test(saved) || isLoopback(host)) return true;
+  return !/^https:/i.test(saved) && isHome(host);
 }
 
 /** Lo que se muestra de un host: sin www. */
@@ -320,6 +328,7 @@ function createVault({ doc, seal, unseal, now = () => Date.now(), onPersist = nu
       if (!isLogin(it)) continue;
       let score = 0;
       for (const u of it.urls) {
+        if (!fitsScheme(u, String(url), host)) continue;
         const h = hostOf(u);
         if (h === host) { score = 2; break; }
         if (h && siteOf(h) === site) score = Math.max(score, 1);
@@ -343,17 +352,30 @@ function createVault({ doc, seal, unseal, now = () => Date.now(), onPersist = nu
   }
 
   /** Suma lo importado, salteando lo que ya está igual (mismo sitio, login y
-      contraseña; en una tarjeta, el mismo número; en un código, la misma clave). */
-  async function importItems(list) {
+      contraseña; en una tarjeta, el mismo número; en un código, la misma clave).
+      `whole` es restaurar un respaldo: tiene que volver TODO lo que había. Dos
+      que se parecen pero no son iguales (la misma cuenta con otra nota) son
+      dos, y cada uno que ya está acá saltea uno solo del respaldo. */
+  async function importItems(list, { whole = false } = {}) {
     const seen = new Set(items.map(keyOf));
-    let added = 0; let repeated = 0; let cardsAdded = 0; let codesAdded = 0;
-    for (const raw of list) {
+    const here = new Map();       // clave → lo que hay acá y todavía no salteó a nadie
+    if (whole) for (const it of items) here.set(keyOf(it), [...(here.get(keyOf(it)) || []), contentOf(it)]);
+    const left = !whole ? list : list.filter((raw) => {
+      const it = NORMALIZE[kindOf(raw)](raw, now());
+      const mine = here.get(keyOf(it)) || [];
+      const at = mine.indexOf(contentOf(it));
+      if (at >= 0) mine.splice(at, 1);
+      return at < 0;
+    });
+    let added = 0; let repeated = list.length - left.length; let cardsAdded = 0; let codesAdded = 0;
+    for (const raw of left) {
       const kind = kindOf(raw);
       const it = { ...NORMALIZE[kind](raw, now()), id: newId() };
       // Un código sin clave no sirve para nada: no es un elemento, es un error de la exportación.
       if (kind === 'totp' && !T.isValidSecret(it.secret)) continue;
       const k = keyOf(it);
-      if (seen.has(k)) { repeated++; continue; }
+      // Al restaurar, el que queda acá con la misma clave es ese mismo, editado después.
+      if (whole ? here.get(k)?.pop() : seen.has(k)) { repeated++; continue; }
       seen.add(k);
       items.push(it);
       added++;
@@ -401,10 +423,17 @@ function createVault({ doc, seal, unseal, now = () => Date.now(), onPersist = nu
   };
 }
 
+/** Un elemento sin su id ni sus fechas: dos con lo mismo son el mismo. */
+const contentOf = ({ id, createdAt, modifiedAt, lastUsedAt, ...rest }) => JSON.stringify(
+  Object.entries({ kind: 'login', ...rest }).sort(([a], [b]) => (a < b ? -1 : 1)),
+);
+
 /** Lo que identifica a un elemento al importar: dos iguales no se suman. */
 function keyOf(it) {
-  if (isCard(it)) return `card|${it.number}`;
+  // Sin lo que lo identifica (una nota suelta, una tarjeta sin número), es todo lo que dice.
+  if (isCard(it)) return it.number ? `card|${it.number}` : contentOf(it);
   if (isCode(it)) return `totp|${it.secret}`;
+  if (!it.password) return contentOf(it);
   return `${siteOf(hostOf(it.urls[0]))}|${loginOf(it).toLowerCase()}|${it.password}`;
 }
 
