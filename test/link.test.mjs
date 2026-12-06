@@ -4,11 +4,12 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 
 import { createRequire } from 'module';
-import { WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 const require = createRequire(import.meta.url);
 const { createLibrary } = require('../src/library.cjs');
 const { createLink } = require('../src/link.cjs');
 const bmsync = require('../src/bmsync.cjs');
+const secret = require('../src/linkcrypt.cjs');
 
 let pass = 0; let fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  ok   ${n}`); } else { fail++; console.log(`  FALLA ${n} ${x}`); } };
@@ -48,6 +49,30 @@ ok('y pierde contra uno guardado después', later.items.some((x) => x.url === 'h
 ok('el orden es del que reordenó último, y lo que no conocía va arriba', ab.items.map((x) => x.url).join() === 'https://c.com,https://a.com,https://b.com', ab.items.map((x) => x.url).join());
 ok('lo que no es una página no entra', bmsync.clean({ items: [{ url: 'javascript:alert(1)' }, { url: 'prism://ajustes' }] }).items.length === 0);
 ok('una lápida de hace más de medio año se olvida', !Object.keys(bmsync.clean({ gone: { 'https://v.com': T0 - bmsync.KEEP_GONE - 1 } }, T0).gone).length);
+
+console.log('\n1b. El secreto');
+{
+  // Vectores de RFC 9380, J.4.2 (curve25519_XMD:SHA-512_ELL2_NU_): u[0] → Q.x
+  const rfc = [
+    ['608d892b641f0328523802a6603427c26e55e6f27e71a91a478148d45b5093cd', '51125222da5e763d97f3c10fcc92ea6860b9ccbbd2eb1285728f566721c1e65b'],
+    ['46f5b22494bfeaa7f232cc8d054be68561af50230234d7d1d63d1d9abeca8da5', '7d56d1e08cb0ccb92baf069c18c49bb5a0dcd927eff8dcf75ca921ef7f3e6eeb'],
+    ['235fe40c443766ce7e18111c33862d66c3b33267efa50d50f9e8e5d252a40aaa', '3fbe66b9c9883d79e8407150e7c2a1c8680bee496c62fabe4619a72b3cabe90f'],
+    ['001e92a544463bda9bd04ddbe3d6eed248f82de32f522669efc5ddce95f46f5b', '227e0bb89de700385d19ec40e857db6e6a3e634b1c32962f370d26f84ff19683'],
+    ['1a68a1af9f663592291af987203393f707305c7bac9c8d63d6a729bdc553dc19', '3bcd651ee54d5f7b6013898aab251ee8ecc0688166fce6e9548d38472f6bd196'],
+  ];
+  ok('el paso a la curva da los valores del RFC 9380', rfc.every(([u, x]) => secret.elligator(BigInt(`0x${u}`)) === BigInt(`0x${x}`)));
+  const juntos = (pinA, pinB) => { const a = secret.pairStart(pinA, 'equipo-a'); const b = secret.pairAnswer(pinB, 'equipo-b', 'equipo-a', a.hello); return [a.finish('equipo-b', b.y), b]; };
+  const [x, y] = juntos('123456', '123456');
+  ok('con el mismo PIN, la misma llave', x.key === y.key && x.mine === y.theirs && y.mine === x.theirs && /^[0-9a-f]{64}$/.test(x.key));
+  const [w, z] = juntos('123456', '123457');
+  ok('con otro PIN, ni la llave ni la prueba', w.key !== z.key && w.mine !== z.theirs && z.mine !== w.theirs);
+  const cero = (() => { try { secret.pairAnswer('123456', 'b', 'a', { sid: Buffer.alloc(16).toString('base64'), y: Buffer.alloc(32).toString('base64') }); return false; } catch { return true; } })();
+  ok('un punto tramposo se rechaza', cero);
+  const uno = x.box.seal({ t: 'uno' });
+  const dos = x.box.seal({ t: 'dos' });
+  ok('lo cifrado se abre del otro lado', y.box.open(uno).t === 'uno' && !uno.toString('latin1').includes('uno'));
+  ok('un mensaje repetido no', (() => { try { y.box.open(uno); return false; } catch { return true; } })() && !!dos);
+}
 
 console.log('\n2. Emparejar');
 const PA = 18731;
@@ -151,12 +176,20 @@ ok('renombrar allá renombra acá', await until(() => ucx.lib.listBookmarks().fi
 console.log('\n6. Llaves y olvido');
 const intruso = await new Promise((resolve) => {
   const ws = new WebSocket(`ws://127.0.0.1:${PA}`);
-  ws.on('open', () => ws.send(JSON.stringify({ t: 'hello', v: 1, id: uckId, key: 'f'.repeat(64), name: 'intruso' })));
+  const hand = secret.dialStart('f'.repeat(64), uckId, ucxId);
+  ws.on('open', () => ws.send(JSON.stringify({ t: 'hello', v: 2, id: uckId, ...hand.hello })));
+  ws.on('message', (raw) => ws.send(JSON.stringify({ t: 'proof', v: 2, mac: hand.finish(JSON.parse(raw)).mine })));
   ws.on('close', (code) => resolve(code));
   ws.on('error', () => {});
 });
 ok('una llave falsa se corta', intruso === 4003, String(intruso));
 ok('y no tumba la conexión de verdad', uck.link.state().peers[0].online);
+const web = await new Promise((resolve) => {
+  const ws = new WebSocket(`ws://127.0.0.1:${PA}`, { origin: 'https://mala.example' });
+  ws.on('open', () => resolve('entró'));
+  ws.on('error', () => resolve('cortada'));
+});
+ok('una página web no puede ni conectarse', web === 'cortada', web);
 const mudo = await new Promise((resolve) => {
   const ws = new WebSocket(`ws://127.0.0.1:${PA}`);
   ws.on('close', (code) => resolve(code));
@@ -165,6 +198,43 @@ const mudo = await new Promise((resolve) => {
 ok('quien no se presenta en 5 segundos se corta', mudo === 4001, String(mudo));
 ucx.link.setName('UCX');
 ok('renombrar este equipo se ve del otro lado al toque', await until(() => uck.link.state().peers[0].name === 'UCX'));
+
+/* Alguien ocupa el lugar de la UCX mientras está apagada: dice ser ella y
+   contesta el saludo. Hasta la 1.23.7 se llevaba la llave, las pestañas y los
+   favoritos. */
+const llave = ucx.doc.data.peers[0].key;
+ok('los dos guardaron la misma llave', llave === uck.doc.data.peers[0].key);
+ucx.link.setEnabled(false);
+await until(() => !uck.link.state().peers[0].online);
+await sleep(300);
+const oido = [];
+const falso = new WebSocketServer({ port: PA, host: '127.0.0.1' });
+falso.on('connection', (ws) => ws.on('message', (raw) => {
+  oido.push(raw.toString());
+  const m = JSON.parse(raw);
+  if (m.t !== 'hello') return;
+  const { n, e, mine } = secret.dialAnswer('0'.repeat(64), ucxId, m.id, m);
+  ws.send(JSON.stringify({ t: 'proof', v: 2, n, e, mac: mine }));
+  ws.send(JSON.stringify({ t: 'ready', v: 2, id: ucxId, name: 'UCX' }));
+}));
+await until(() => oido.length > 0, 20000);
+await sleep(500);
+ok('a un impostor solo le llega el saludo', oido.length > 0 && oido.every((m) => JSON.parse(m).t === 'hello'), oido.join(' '));
+ok('sin la llave ni el nombre del equipo', !oido.join().includes(llave) && !oido.join().includes(uck.link.state().me.name));
+ok('y no queda como conectado', !uck.link.state().peers[0].online);
+for (const c of falso.clients) c.terminate();
+await new Promise((r) => falso.close(r));
+ucx.link.setEnabled(true);
+ok('cuando vuelve la de verdad, se conectan', await until(() => uck.link.state().peers[0].online && ucx.link.state().peers[0].online, 20000));
+
+// Un equipo emparejado con la versión anterior: esa llave viajó, no se usa más.
+{
+  const doc = memDoc();
+  await doc.write({ id: 'equipo-viejo', name: 'UCX', enabled: false, peers: [{ id: 'otro-equipo', name: 'UCK1', key: 'a'.repeat(64), addrs: ['192.168.0.9'] }], outbox: [{ id: 'x', to: 'otro-equipo', url: 'https://a.com' }] });
+  const viejo = createLink({ doc, library: ucx.lib, port: 18733, log: () => {} });
+  await viejo.load();
+  ok('una llave del protocolo viejo se descarta, y se recuerda a quién volver a emparejar', viejo.state().peers.length === 0 && viejo.state().old.join() === 'UCK1');
+}
 ucx.link.forget(uckId);
 ok('olvidar acá', ucx.link.state().peers.length === 0);
 ok('hace que el otro también olvide', await until(() => uck.link.state().peers.length === 0));

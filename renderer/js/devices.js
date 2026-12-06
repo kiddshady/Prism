@@ -174,9 +174,9 @@ function updatePeer(el, p) {
   reconcile(el.querySelector('.pr-dev__list'), rowsOfPeer(p), { created: wireFallbacks, height: true });
 }
 
-const NONE_HTML = `<div class="op-empty pr-dev__none">${Icons.svg('laptop')}
-  <div class="op-empty__title">Todavía no emparejaste ningún equipo</div>
-  <div class="op-empty__text">Prendé la conexión también en el otro Prism y tocá «Emparejar un equipo»: uno muestra un PIN y el otro lo escribe.</div></div>`;
+const noneHTML = (s) => `<div class="op-empty pr-dev__none">${Icons.svg('laptop')}
+  <div class="op-empty__title">${s.old?.length ? `Hay que volver a emparejar ${esc(s.old.join(' y '))}` : 'Todavía no emparejaste ningún equipo'}</div>
+  <div class="op-empty__text">${s.old?.length ? 'La conexión ahora va cifrada y la llave anterior ya no sirve. Actualizá Prism en los dos. ' : ''}Prendé la conexión también en el otro Prism y tocá «Emparejar un equipo»: uno muestra un PIN y el otro lo escribe.</div></div>`;
 
 /* reconcile pone al día una sección cuando cambia su html. Lo de adentro
    (las filas) no está en ese html: la huella de sus datos va como atributo,
@@ -194,7 +194,7 @@ function sections(s) {
   if (!s.enabled) return out;
   if (s.inbox.length) out.push({ key: 'inbox', kind: 'inbox', html: signed(inboxHTML(s), s.inbox) });
   for (const p of s.peers) out.push({ key: `peer:${p.id}`, kind: 'peer', peer: p, html: signed(peerHTML(p), p) });
-  if (!s.peers.length) out.push({ key: 'none', kind: 'none', html: NONE_HTML });
+  if (!s.peers.length) out.push({ key: 'none', kind: 'none', html: noneHTML(s) });
   return out;
 }
 

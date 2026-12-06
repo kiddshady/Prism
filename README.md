@@ -150,7 +150,8 @@ npm run release # publica en GitHub (ver abajo)
   PIN de 6 dígitos y el otro lo encuentra solo en la red y lo escribe. Lo
   mandado no se abre solo: queda en la statusbar y en la página hasta que lo
   abrís. Si el otro está apagado, le llega cuando se conecte. Escucha solo en
-  la red de casa y en Tailscale (puerto 8731, TCP y UDP); `src/link.cjs`
+  la red de casa y en Tailscale (puerto 8731, TCP y UDP), y todo va cifrado
+  con una llave que no viaja nunca (`src/linkcrypt.cjs`); `src/link.cjs`
   cuenta el protocolo y `src/bmsync.cjs` cómo se mezclan los favoritos.
 - **Navegador predeterminado**: Prism se anota en Windows como navegador (para
   los links, los .html y los PDF), así aparece en "Abrir con" y en

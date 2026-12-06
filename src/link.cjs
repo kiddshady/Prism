@@ -15,9 +15,13 @@
 
    ── Emparejar ─────────────────────────────────────────────────────────────
    El mismo esquema que NTX: un equipo muestra un PIN de 6 dígitos en SU
-   pantalla, por 2 minutos y con 5 intentos; el otro lo manda y los dos se
-   quedan con una llave de 64 hex que sirve para siempre. Cada conexión
-   presenta esa llave en los primeros 5 segundos o se corta.
+   pantalla, por 2 minutos y con 5 intentos; en el otro se escribe, y los dos
+   se quedan con una llave de 64 hex que sirve para siempre. Cada conexión
+   prueba que la tiene en los primeros 5 segundos o se corta. Ni el PIN ni la
+   llave viajan, y lo demás va cifrado (linkcrypt.cjs). Hasta la 1.23.7 la
+   llave viajaba tal cual, y el que marcaba no le pedía nada al que atendía:
+   en una red ajena, cualquiera podía hacerse pasar por el otro equipo. Las
+   llaves de entonces no se usan más: hay que emparejar de nuevo.
 
    ── Encontrarse ───────────────────────────────────────────────────────────
    Por UDP en el mismo puerto: "¿quién está?" a la dirección de difusión de
@@ -42,8 +46,9 @@ const os = require('os');
 const crypto = require('crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const bmsync = require('./bmsync.cjs');
+const secret = require('./linkcrypt.cjs');
 
-const PROTOCOL = 1;
+const PROTOCOL = 2;
 /** NTX usa el 8724, NTX Mobile el 8723 y Umbral el 4747. */
 const PORT = 8731;
 const PAIR_WINDOW_MS = 120_000;
@@ -168,16 +173,20 @@ function createLink({
 
   async function load() {
     const d = (await doc.read().catch(() => null)) || {};
+    const known = (Array.isArray(d.peers) ? d.peers : []).filter((p) => p && idOk(p.id) && typeof p.key === 'string');
+    const peers = known.filter((p) => p.v === PROTOCOL && /^[0-9a-f]{64}$/.test(p.key));
     data = {
       id: idOk(d.id) ? d.id : crypto.randomBytes(9).toString('base64url'),
       name: text(d.name, 40).trim() || os.hostname(),
       enabled: !!d.enabled,
-      peers: (Array.isArray(d.peers) ? d.peers : []).filter((p) => p && idOk(p.id) && typeof p.key === 'string'),
+      peers,
+      /** Los emparejados con el protocolo viejo: la página pide emparejarlos de nuevo. */
+      old: [...new Set([...(Array.isArray(d.old) ? d.old : []), ...known.filter((p) => !peers.includes(p)).map((p) => p.name)].map((n) => text(n, 40)))].slice(0, 10),
       inbox: Array.isArray(d.inbox) ? d.inbox.slice(-MAX_INBOX) : [],
-      outbox: Array.isArray(d.outbox) ? d.outbox.slice(-MAX_OUTBOX) : [],
+      outbox: (Array.isArray(d.outbox) ? d.outbox : []).filter((o) => peers.some((p) => p.id === o?.to)).slice(-MAX_OUTBOX),
       seen: Array.isArray(d.seen) ? d.seen.slice(-MAX_SEEN) : [],
     };
-    if (!d.id) save();
+    if (!d.id || known.length !== peers.length) save();
     if (data.enabled) start();
     emit();
   }
@@ -206,6 +215,7 @@ function createLink({
       enabled: data.enabled,
       error,
       me: { id: data.id, name: data.name },
+      old: data.old,
       port,
       addresses: lanFirst([...servers.keys()].filter((a) => a !== '127.0.0.1')),
       pairing: pairing ? { pin: pairing.pin, until: pairing.until } : null,
@@ -231,7 +241,7 @@ function createLink({
 
   /* ── Mensajes ──────────────────────────────────────────────────────────── */
 
-  const sendTo = (ws, msg) => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); };
+  const sendTo = (ws, msg) => { if (ws?.readyState === WebSocket.OPEN) ws.send(ws.box ? ws.box.seal(msg) : JSON.stringify(msg)); };
   const sendPeer = (id, msg) => sendTo(links.get(id)?.ws, msg);
   const me = () => ({ id: data.id, name: data.name, port, addrs: [...servers.keys()].filter((a) => a !== '127.0.0.1') });
 
@@ -299,6 +309,13 @@ function createLink({
         if (data.outbox.length !== before) { save(); emit(); }
         return;
       }
+      case 'me':
+        peer.name = text(msg.name, 40) || peer.name;
+        peer.port = portOk(msg.port);
+        remember(peer, addrList(msg.addrs));
+        save();
+        emit();
+        return;
       case 'name':
         peer.name = text(msg.name, 40) || peer.name;
         save();
@@ -345,96 +362,119 @@ function createLink({
   function onJson(ws, fn) {
     ws.on('message', (raw) => {
       let msg;
-      try { msg = JSON.parse(raw.toString()); } catch { return; }
+      if (ws.box) {
+        // Ya cifrada, un mensaje que no abre es de otro o está tocado: se corta.
+        try { msg = ws.box.open(raw); } catch { ws.terminate(); return; }
+      } else {
+        try { msg = JSON.parse(raw.toString()); } catch { return; }
+      }
       if (!msg || typeof msg !== 'object') return;
       try { fn(msg); } catch (err) { log('error atendiendo', msg.t, err.message); }
     });
     ws.on('error', () => { /* el close se encarga */ });
   }
 
-  const keyMatches = (given, key) => {
-    if (typeof given !== 'string') return false;
-    const a = Buffer.from(given);
-    const b = Buffer.from(key);
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
-  };
-
   /** Alguien marcó acá. */
   function incoming(ws, from) {
     let peer = null;
+    let asked = null;      // lo que se le contestó al saludo, y lo que tiene que probar
     const helloTimer = setTimeout(() => { if (!peer) ws.close(CLOSE.helloTimeout, 'hello timeout'); }, HELLO_MS);
     ws.on('close', () => clearTimeout(helloTimer));
     onJson(ws, (msg) => {
       if (peer) { onMessage(peer, msg); return; }
       if (msg.v !== PROTOCOL) { ws.close(CLOSE.protocol, 'protocol'); return; }
 
-      if (msg.t === 'pair') {
-        clearTimeout(helloTimer);
-        if (!idOk(msg.id) || msg.id === data.id || !tryPair(msg.pin)) {
-          log(`PIN rechazado desde ${from}`);
-          ws.close(CLOSE.pairRejected, 'pairing rejected');
-          return;
-        }
-        const key = crypto.randomBytes(32).toString('hex');
-        const p = upsertPeer({ id: msg.id, name: text(msg.name, 40) || from, key, port: portOk(msg.port) });
-        remember(p, from, addrList(msg.addrs));
+      const rejected = () => { log(`PIN rechazado desde ${from}`); ws.close(CLOSE.pairRejected, 'pairing rejected'); };
+      if (msg.t === 'pair' && !asked) {
+        const open = pairing;
+        if (!idOk(msg.id) || msg.id === data.id || !open || now() > open.until) { rejected(); return; }
+        try { asked = { id: msg.id, open, ...secret.pairAnswer(open.pin, data.id, msg.id, msg) }; } catch { rejected(); return; }
+        sendTo(ws, { t: 'pair', v: PROTOCOL, id: data.id, y: asked.y });
+        return;
+      }
+      if (msg.t === 'pin' && asked?.open) {
+        const { open, box } = asked;
+        asked.open = null;                                   // un intento por conexión
+        // Primero prueba el que escribió el PIN: si no es, no se le contesta nada que le sirva.
+        if (!tryPair(open, secret.same(msg.mac, asked.theirs))) { rejected(); return; }
+        let info = {};
+        try { info = box.open(Buffer.from(String(msg.me || ''), 'base64')) || {}; } catch { /* sin nombre, queda la dirección */ }
+        const p = upsertPeer({ id: asked.id, v: PROTOCOL, name: text(info.name, 40) || from, key: asked.key, port: portOk(info.port) });
+        remember(p, from, addrList(info.addrs));
         save();
         emit();
         log(`emparejado con ${p.name} (${from})`);
-        sendTo(ws, { t: 'paired', v: PROTOCOL, ...me(), key });
+        sendTo(ws, { t: 'paired', v: PROTOCOL, mac: asked.mine, me: box.seal(me()).toString('base64') });
         ws.close(1000, 'paired');
         // Ahora marca el otro; si no llega, marcamos nosotros.
         setTimeout(() => dial(p), 600);
         return;
       }
 
-      if (msg.t !== 'hello') return;
-      const p = idOk(msg.id) ? peerOf(msg.id) : null;
-      if (!p || !keyMatches(msg.key, p.key)) {
-        log(`llave rechazada desde ${from}`);
-        ws.close(CLOSE.unauthorized, 'unauthorized');
+      const denied = () => { log(`llave rechazada desde ${from}`); ws.close(CLOSE.unauthorized, 'unauthorized'); };
+      if (msg.t === 'hello' && !asked) {
+        const known = idOk(msg.id) ? peerOf(msg.id) : null;
+        if (!known) { denied(); return; }
+        try { asked = { peer: known, ...secret.dialAnswer(known.key, data.id, known.id, msg) }; } catch { denied(); return; }
+        sendTo(ws, { t: 'proof', v: PROTOCOL, n: asked.n, e: asked.e, mac: asked.mine });
         return;
       }
+      if (msg.t !== 'proof' || !asked?.peer) return;
+      const p = asked.peer;
+      // Olvidado mientras probaba: ya no es nadie.
+      if (peerOf(p.id) !== p || !secret.same(msg.mac, asked.theirs)) { denied(); return; }
       clearTimeout(helloTimer);
       peer = p;
-      p.name = text(msg.name, 40) || p.name;
-      p.port = portOk(msg.port);
-      remember(p, from, addrList(msg.addrs));
-      sendTo(ws, { t: 'ready', v: PROTOCOL, ...me() });
+      ws.box = asked.box;
+      remember(p, from);
+      sendTo(ws, { t: 'ready', ...me() });
       adopt(ws, p, p.id);
     });
   }
 
-  /** Marca a un equipo emparejado, probando sus direcciones de a una. */
-  async function dial(peer) {
+  /** Marca a un equipo emparejado, probando sus direcciones de a una. `at`: una
+      que alguien dijo por la red. Se prueba, y se anota solo si de verdad era él. */
+  async function dial(peer, at = null) {
     if (!running || online(peer.id) || dialing.has(peer.id)) return;
     dialing.add(peer.id);
     try {
-      for (const address of peer.addrs || []) {
+      const known = (peer.addrs || []).map((address) => ({ address, port: peer.port || PORT }));
+      for (const { address, port: to } of at ? [at] : known) {
         if (!running || online(peer.id) || !peerOf(peer.id)) break;
-        const ok = await tryDial(peer, address);
-        if (ok) { remember(peer, address); save(); break; }
+        const ok = await tryDial(peer, address, to);
+        if (ok) { remember(peer, address); peer.port = to; save(); break; }
       }
     } finally {
       dialing.delete(peer.id);
     }
   }
 
-  function tryDial(peer, address) {
+  function tryDial(peer, address, to) {
     return new Promise((resolve) => {
       let done = false;
       const finish = (ok) => { if (!done) { done = true; clearTimeout(timer); resolve(ok); } };
-      const ws = new WebSocket(`ws://${address}:${peer.port || PORT}`, { handshakeTimeout: DIAL_TIMEOUT, maxPayload: 4 * 1024 * 1024 });
+      const ws = new WebSocket(`ws://${address}:${to}`, { handshakeTimeout: DIAL_TIMEOUT, maxPayload: 4 * 1024 * 1024 });
       const timer = setTimeout(() => { ws.terminate(); finish(false); }, DIAL_TIMEOUT + HELLO_MS);
       let authed = false;
-      ws.on('open', () => sendTo(ws, { t: 'hello', v: PROTOCOL, ...me(), key: peer.key }));
+      const hand = secret.dialStart(peer.key, data.id, peer.id);
+      ws.on('open', () => sendTo(ws, { t: 'hello', v: PROTOCOL, id: data.id, ...hand.hello }));
       ws.on('close', (code) => {
         if (code === CLOSE.unauthorized) log(`${peer.name} no reconoce la llave: hay que volver a emparejar`);
         finish(authed);
       });
       onJson(ws, (msg) => {
         if (authed) { onMessage(peer, msg); return; }
-        if (msg.t !== 'ready' || msg.id !== peer.id) { ws.close(); return; }
+        if (!ws.box) {
+          // El que atiende prueba primero: si no tiene la llave, no es él y no se entera de nada.
+          let s = null;
+          try { if (msg.t === 'proof') s = hand.finish(msg); } catch { /* inválido */ }
+          if (!s || !secret.same(msg.mac, s.theirs)) { log(`en ${address} contestó otro, no ${peer.name}`); ws.close(); return; }
+          sendTo(ws, { t: 'proof', v: PROTOCOL, mac: s.mine });
+          ws.box = s.box;
+          sendTo(ws, { t: 'me', ...me() });
+          return;
+        }
+        if (msg.t !== 'ready' || msg.id !== peer.id || peerOf(peer.id) !== peer) { ws.close(); return; }
         authed = true;
         peer.name = text(msg.name, 40) || peer.name;
         remember(peer, addrList(msg.addrs));
@@ -451,6 +491,7 @@ function createLink({
   /* ── Emparejar ─────────────────────────────────────────────────────────── */
 
   function upsertPeer(p) {
+    data.old = [];
     const cur = peerOf(p.id);
     if (cur) { Object.assign(cur, p); return cur; }
     const fresh = { addrs: [], lastSeen: 0, tabs: [], tabsAt: 0, ...p };
@@ -475,11 +516,9 @@ function createLink({
     if (tell) emit();
   }
 
-  function tryPair(pin) {
-    const open = pairing;
-    if (!open || now() > open.until || typeof pin !== 'string') return false;
-    const given = Buffer.from(pin.padEnd(6).slice(0, 6));
-    if (crypto.timingSafeEqual(given, Buffer.from(open.pin))) { closePairing(); return true; }
+  function tryPair(open, right) {
+    if (pairing !== open || now() > open.until) return false;
+    if (right) { closePairing(); return true; }
     open.attempts += 1;
     if (open.attempts >= PAIR_ATTEMPTS) closePairing();
     else emit();
@@ -497,7 +536,10 @@ function createLink({
       const fail = (m) => { if (!settled) { settled = true; reject(new Error(m)); } };
       const ws = new WebSocket(`ws://${addr}:${portOk(Number(peerPort))}`, { handshakeTimeout: DIAL_TIMEOUT });
       const timer = setTimeout(() => { ws.terminate(); fail('El otro equipo no contestó.'); }, DIAL_TIMEOUT + HELLO_MS);
-      ws.on('open', () => sendTo(ws, { t: 'pair', v: PROTOCOL, pin: String(pin), ...me() }));
+      const hand = secret.pairStart(String(pin), data.id);
+      let keys = null;
+      let peerId = null;
+      ws.on('open', () => sendTo(ws, { t: 'pair', v: PROTOCOL, id: data.id, ...hand.hello }));
       ws.on('close', (code) => {
         clearTimeout(timer);
         if (code === CLOSE.pairRejected) fail('El PIN no es ese, o ya venció.');
@@ -506,9 +548,17 @@ function createLink({
       });
       ws.on('error', (err) => { clearTimeout(timer); fail(err.code === 'ECONNREFUSED' ? 'En esa dirección no hay un Prism escuchando.' : 'No se pudo llegar al otro equipo.'); });
       onJson(ws, (msg) => {
-        if (msg.t !== 'paired' || !idOk(msg.id) || typeof msg.key !== 'string' || !/^[0-9a-f]{64}$/.test(msg.key)) return;
-        const p = upsertPeer({ id: msg.id, name: text(msg.name, 40) || addr, key: msg.key, port: portOk(msg.port) });
-        remember(p, addr, addrList(msg.addrs));
+        if (msg.t === 'pair' && !keys) {
+          if (!idOk(msg.id) || msg.id === data.id) { ws.close(); return; }
+          try { keys = hand.finish(msg.id, msg.y); } catch { ws.close(); return; }
+          peerId = msg.id;
+          sendTo(ws, { t: 'pin', v: PROTOCOL, mac: keys.mine, me: keys.box.seal(me()).toString('base64') });
+          return;
+        }
+        if (settled || msg.t !== 'paired' || !keys || !secret.same(msg.mac, keys.theirs)) return;
+        const info = keys.box.open(Buffer.from(String(msg.me || ''), 'base64')) || {};
+        const p = upsertPeer({ id: peerId, v: PROTOCOL, name: text(info.name, 40) || addr, key: keys.key, port: portOk(info.port) });
+        remember(p, addr, addrList(info.addrs));
         found.delete(p.id);
         save();
         emit();
@@ -558,7 +608,7 @@ function createLink({
         found.set(f.id, f);
         const p = peerOf(f.id);
         // Un equipo emparejado que apareció en otra dirección: se lo marca ahí.
-        if (p && !online(p.id)) { remember(p, f.address); p.port = f.port; save(); dial(p); }
+        if (p && !online(p.id)) dial(p, { address: f.address, port: f.port });
         emit();
       }
     });
@@ -601,7 +651,8 @@ function createLink({
     server.on('upgrade', (req, socket, head) => {
       const from = bare(req.socket.remoteAddress);
       // Solo la red de la casa: una conexión de afuera ni llega al WebSocket.
-      if (!isPrivate(from)) { socket.destroy(); return; }
+      // Y un Prism no manda Origin: si vino, es una página web probando.
+      if (!isPrivate(from) || req.headers.origin) { socket.destroy(); return; }
       wss.handleUpgrade(req, socket, head, (ws) => incoming(ws, from));
     });
     servers.set(address, server);
