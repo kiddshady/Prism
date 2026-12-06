@@ -72,22 +72,30 @@ function setIcon(el, favicon) {
   const want = favicon || '';
   if (el.dataset.icon === want && el.firstElementChild?.matches('img, .op-icon')) return;
   el.dataset.icon = want;
-  let node;
+  // El viejo se apaga y el nuevo se enciende: cambiado de un cuadro al otro, saltaba.
+  const put = (node) => {
+    if (el.dataset.icon !== want) return;   // mientras cargaba se pidió otro
+    const old = el.querySelector(':scope > img, :scope > .op-icon');
+    if (!old) return el.prepend(node);
+    // Del globo al globo no hay nada que relevar.
+    if (old.matches('.op-icon') && node.matches('.op-icon') && !old.getAnimations().length) return;
+    replaceSoft(old, node);
+  };
   if (want && !brokenIcons.has(want)) {
-    node = new Image();
+    const node = new Image();
     node.alt = '';
     node.referrerPolicy = 'no-referrer';
     node.draggable = false;
-    node.src = want;
     // Un favicon que no carga vuelve al globo y queda anotado: no se reintenta.
-    node.addEventListener('error', () => { brokenIcons.add(want); replaceSoft(node, svgNode('globe')); }, { once: true });
+    node.addEventListener('error', () => { brokenIcons.add(want); put(svgNode('globe')); api.iconFailed(want); }, { once: true });
+    /* Con un ícono ya puesto, el nuevo entra cuando cargó. Puesto antes, uno
+       que fallaba mientras el viejo se apagaba dejaba el favorito sin ícono. */
+    if (el.querySelector(':scope > img, :scope > .op-icon')) node.addEventListener('load', () => put(node), { once: true });
+    else el.prepend(node);
+    node.src = want;
   } else {
-    node = svgNode('globe');
+    put(svgNode('globe'));
   }
-  // El viejo se apaga y el nuevo se enciende: cambiado de un cuadro al otro, saltaba.
-  const old = el.querySelector(':scope > img, :scope > .op-icon');
-  if (old) replaceSoft(old, node);
-  else el.prepend(node);
 }
 
 /** El nombre de un favorito: se releva si cambió (renombrarlo), y se anota para el tooltip. */

@@ -40,6 +40,9 @@ function createLibrary({ historyDoc, bookmarksDoc, now = () => Date.now(), saveD
   let seq = 0;
   /** Quién se entera de un cambio hecho ACÁ en los favoritos (link.cjs). */
   let onBookmarks = null;
+  let onIcons = null;
+  /** Los íconos que el cromo no pudo mostrar en esta sesión (iconFailed). */
+  const deadIcons = new Set();
 
   /* url → { url, title, visits, last } */
   const index = new Map();
@@ -195,6 +198,49 @@ function createLibrary({ historyDoc, bookmarksDoc, now = () => Date.now(), saveD
 
   const faviconFor = (url) => favicons[bareHost(url)] || null;
 
+  /* ── Íconos que no cargan ──────────────────────────────────────────────── */
+  /* Una página declara varios íconos y alguno puede no existir: ollama.com
+     declara dos que dan 404, y son los primeros que entrega Chromium. Quien
+     sabe si uno se puede mostrar es el cromo, que lo intenta dibujar; acá se
+     anota y se pasa al siguiente. */
+
+  /** De los que declara la página, el que ya se usaba para el sitio o el
+      primero que no falló. Si fallaron todos, el primero (queda el globo). */
+  function pickIcon(url, icons) {
+    const alive = icons.filter((u) => !deadIcons.has(u));
+    const known = faviconFor(url);
+    return (alive.includes(known) ? known : alive[0]) || icons[0] || null;
+  }
+
+  const shownIcons = () => JSON.stringify(listBookmarks().map((b) => b.favicon));
+
+  /** La página `url` está abierta, declara `icons` y usa `icon`. Un favorito
+      que se guardó con uno roto de esta página se queda con el que anda. */
+  function settleIcon(url, icons, icon) {
+    const before = shownIcons();
+    setFavicon(url, icon);
+    if (icon && !deadIcons.has(icon)) {
+      let healed = false;
+      for (const b of bookmarks) {
+        if (!deadIcons.has(b.favicon) || !(b.url === url || icons.includes(b.favicon))) continue;
+        b.favicon = icon;
+        b.at = now();
+        healed = true;
+      }
+      if (healed) touched();
+    }
+    if (shownIcons() !== before) onIcons?.();
+  }
+
+  /** El cromo no pudo mostrar este ícono. → true si es la primera noticia. */
+  function iconFailed(icon) {
+    if (!icon || deadIcons.has(icon)) return false;
+    const before = shownIcons();
+    deadIcons.add(icon);
+    if (shownIcons() !== before) onIcons?.();
+    return true;
+  }
+
   /** Las visitas, de la más nueva a la más vieja, filtradas y paginadas. */
   function listVisits({ query = '', before = Infinity, limit = 200 } = {}) {
     const q = String(query).trim().toLowerCase();
@@ -349,7 +395,13 @@ function createLibrary({ historyDoc, bookmarksDoc, now = () => Date.now(), saveD
   }
 
   const isBookmarked = (url) => bookmarks.some((b) => b.url === url);
-  const listBookmarks = () => bookmarks.map((b) => ({ ...b, favicon: b.favicon || faviconFor(b.url) }));
+  /** El ícono propio del favorito; si no tiene o no carga, el del sitio. */
+  const bookmarkIcon = (b) => {
+    const site = faviconFor(b.url);
+    if (!b.favicon) return site;
+    return deadIcons.has(b.favicon) && site && !deadIcons.has(site) ? site : b.favicon;
+  };
+  const listBookmarks = () => bookmarks.map((b) => ({ ...b, favicon: bookmarkIcon(b) }));
 
   function addBookmark({ url, title = '', favicon = null }) {
     if (!url || isBookmarked(url)) return bookmarks.find((b) => b.url === url) || null;
@@ -458,7 +510,9 @@ function createLibrary({ historyDoc, bookmarksDoc, now = () => Date.now(), saveD
     load, flushAll, flushAllSync,
     syncState, mergeSync,
     set onBookmarks(fn) { onBookmarks = fn; },
-    visit, setTitle, setFavicon, faviconFor, listVisits, removeVisits, clearHistory, visitDays, topSites, suggest,
+    /** Cambió el ícono que muestra algún favorito. */
+    set onIcons(fn) { onIcons = fn; },
+    visit, setTitle, setFavicon, faviconFor, pickIcon, settleIcon, iconFailed, listVisits, removeVisits, clearHistory, visitDays, topSites, suggest,
     isBookmarked, listBookmarks, addBookmark, removeBookmark, updateBookmark, moveBookmark, toggleBookmark, importBookmarks,
     get visitCount() { return visits.length; },
   };

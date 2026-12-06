@@ -207,5 +207,34 @@ console.log('\n11. El apagado de Windows: sincrónico');
   ok('y sin nada pendiente no escribe', sync === 1);
 }
 
+console.log('\n12. Íconos que no cargan');
+{
+  const l = createLibrary({ historyDoc: memDoc(), bookmarksDoc: memDoc(), now: () => clock });
+  await l.load();
+  let avisos = 0;
+  l.onIcons = () => { avisos++; };
+  const O = 'https://ollama.com';
+  const icons = [`${O}/192.png`, `${O}/512.png`, `${O}/16.png`, `${O}/32.png`];
+  const visitar = (url = `${O}/`) => { const i = l.pickIcon(url, icons); l.settleIcon(url, icons, i); return i; };
+  const icono = (url) => l.listBookmarks().find((b) => b.url === url).favicon;
+  ok('de entrada, el primero que declara la página', visitar() === icons[0]);
+  l.addBookmark({ url: `${O}/settings`, title: 'Ollama', favicon: icons[0] });
+  l.addBookmark({ url: 'https://docs.com/hoja', title: 'Hoja', favicon: 'https://docs.com/hoja.ico' });
+  l.setFavicon('https://docs.com/', 'https://docs.com/doc.ico');
+  ok('el que falla se anota una vez', l.iconFailed(icons[0]) && !l.iconFailed(icons[0]));
+  visitar(); l.iconFailed(icons[1]);
+  ok('se llega al primero que carga', visitar() === icons[2]);
+  ok('el favorito guardado con el roto toma el que anda', icono(`${O}/settings`) === icons[2] && l.syncState().items.some((b) => b.favicon === icons[2]));
+  ok('y se avisa para repintar la barra', avisos > 0, String(avisos));
+  const antes = avisos;
+  ok('el que ya andaba se mantiene', visitar() === icons[2] && avisos === antes);
+  l.iconFailed('https://docs.com/hoja.ico');
+  ok('uno roto muestra el del sitio', icono('https://docs.com/hoja') === 'https://docs.com/doc.ico');
+  l.settleIcon('https://docs.com/', ['https://docs.com/doc.ico'], 'https://docs.com/doc.ico');
+  ok('pero otra página del sitio no le cambia el suyo', l.syncState().items.some((b) => b.favicon === 'https://docs.com/hoja.ico'));
+  icons.forEach((i) => l.iconFailed(i));
+  ok('si fallan todos, queda el primero', l.pickIcon(`${O}/`, icons) === icons[0]);
+}
+
 console.log(`\n═══ ${pass} ok · ${fail} fallas ═══`);
 process.exit(fail ? 1 : 0);

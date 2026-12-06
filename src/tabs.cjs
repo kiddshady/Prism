@@ -74,7 +74,7 @@ function createTabs(ctx) {
      favicons. Se lee igual: la estrella de un favorito, los íconos que ya se
      conocían. */
   const library = ctx.private
-    ? Object.assign(Object.create(ctx.library), { visit() {}, setTitle() {}, setFavicon() {} })
+    ? Object.assign(Object.create(ctx.library), { visit() {}, setTitle() {}, settleIcon() {} })
     : ctx.library;
   /** Las páginas propias que no son la pestaña nueva (historial, ajustes…)
       son de la ventana normal: desde incógnito se abren allá, como en Chrome. */
@@ -472,6 +472,7 @@ function createTabs(ctx) {
       t.pendingBlocked = 0;
       t.navPending = false;
       t.favicon = library.faviconFor(url);
+      t.icons = [];
       t.everCommitted = true;
       if (!t.shown) { t.shown = true; syncAttached(); }
       // Despertar no es visitar: la página ya estaba abierta.
@@ -500,10 +501,10 @@ function createTabs(ctx) {
     });
 
     wc.on('page-favicon-updated', (_e, icons) => {
-      const icon = (icons || []).find((u) => /^(https?|data):/i.test(u));
-      if (!icon) return;
-      t.favicon = icon;
-      library.setFavicon(t.url, icon);
+      const list = (icons || []).filter((u) => /^(https?|data):/i.test(u));
+      if (!list.length) return;
+      t.icons = list;
+      settleIcon(t);
       touch();
     });
 
@@ -754,12 +755,19 @@ function createTabs(ctx) {
 
   /* ── Crear, navegar, cerrar ────────────────────────────────────────────── */
 
+  /** El ícono de la pestaña, de los que declara su página (library.cjs). */
+  function settleIcon(t) {
+    t.favicon = library.pickIcon(t.url, t.icons);
+    library.settleIcon(t.url, t.icons, t.favicon);
+  }
+
   function blank(url) {
     return {
       id: ++seq,
       url: url || omni.internalUrl('nueva'),
       title: '',
       favicon: null,
+      icons: [],              // los que declara la página abierta
       loading: false,
       internal: null,
       error: null,
@@ -1372,6 +1380,12 @@ function createTabs(ctx) {
     setAway, rectFor: (t) => rectOf(t), showPhoto, hidePhoto,
     photoReady: (n) => photoWaiters.get(Number(n))?.(true),
     closeIfDownloadOnly, countBlocked,
+    /** Un ícono que no carga: las pestañas que lo usaban pasan al siguiente. */
+    iconFailed(icon) {
+      const hit = tabs.filter((t) => t.favicon === icon && t.icons.includes(icon));
+      hit.forEach(settleIcon);
+      if (hit.length) emit();
+    },
     snapshot, emit,
     byWebContents: (id) => byWc.get(id) || null,
     /** La pestaña recibió cámara, micrófono o pantalla (web.cjs): no se duerme. */

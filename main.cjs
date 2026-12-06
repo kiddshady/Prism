@@ -740,6 +740,8 @@ app.whenReady().then(async () => {
 
   ipc.register();
   ctx.tabs = createTabs(ctx);
+  // Un favorito cambió de ícono porque el que tenía no carga (library.cjs).
+  ctx.library.onIcons = () => windows.broadcast('library:changed');
   ctx.link = createLink({
     doc: store.doc('equipos', null),
     library: ctx.library,

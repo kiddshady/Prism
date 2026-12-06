@@ -252,6 +252,10 @@ el instalador le saca a `file://` el privilegio de leer otros archivos.
   la entrada anterior del historial como salteable y Atrás la saltea. Es lo
   correcto (así se defiende de las páginas que llenan el historial solas); el
   humo clickea con eventos de mouse de verdad.
+- **El primer favicon puede no existir.** `page-favicon-updated` entrega todos
+  los que declara la página, sin probarlos, y los de ollama.com empiezan por
+  uno que da 404. El cromo avisa el que no pudo dibujar (`icon:failed`) y la
+  pestaña pasa al siguiente; el favorito guardado con el roto, también.
 - **Varias pestañas cargando a la vez** intercalan sus visitas: el historial
   deduplica mirando el último minuto entero, no solo la última visita.
 - **Un link de otra app es una línea de comandos.** Windows abre

@@ -204,6 +204,13 @@ function register() {
   // Los favoritos son de todas las ventanas: la estrella y la barra de cada una.
   const changed = () => { windows.all().forEach((w) => w.tabs?.emit()); windows.broadcast('library:changed'); };
 
+  // Un ícono que el cromo no pudo mostrar (library.cjs, "Íconos que no cargan").
+  on('icon:failed', (ctx, raw) => {
+    // Sin recortar: un data: largo cortado sería otro ícono.
+    const icon = typeof raw === 'string' && /^(https?|data):/i.test(raw) ? raw : '';
+    if (ctx.library.iconFailed(icon)) windows.all().forEach((w) => w.tabs?.iconFailed(icon));
+  });
+
   handle('history:list', (ctx, opts = {}) => ctx.library.listVisits({
     query: str(opts.query, 300),
     before: Number(opts.before) || Infinity,

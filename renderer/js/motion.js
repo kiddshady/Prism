@@ -628,18 +628,25 @@ export function expand(el, { duration = T.in } = {}) {
   ], { duration, easing: EASE });
 }
 
+const replacing = new WeakMap();   // el que se está apagando → el que entra en su lugar
+
 /** Un nodo que reemplaza a otro en una fila (un ícono): el viejo se apaga, el nuevo se enciende. */
 export function replaceSoft(old, node, { out = 90 } = {}) {
+  // Ya se estaba yendo: en su lugar entra el último que se pidió.
+  if (old && replacing.has(old)) { replacing.set(old, node); return; }
   if (!old?.isConnected || !old.getClientRects().length) {
     old?.replaceWith(node);
     node.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: T.in - 100, easing: EASE });
     return;
   }
   const a = old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: out, easing: EASE_BOTH, fill: 'forwards' });
+  replacing.set(old, node);
   settled(a, out + 150, () => {
+    const next = replacing.get(old);
+    replacing.delete(old);
     if (!old.isConnected) return;
-    old.replaceWith(node);
-    node.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: T.in - 100, easing: EASE });
+    old.replaceWith(next);
+    next.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: T.in - 100, easing: EASE });
   });
 }
 

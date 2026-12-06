@@ -153,6 +153,9 @@ contextBridge.exposeInMainWorld('prism', {
     exportFile: () => call('bookmarks:export-file'),
   },
   onLibraryChanged: listen('library:changed'),
+  /** Este ícono no carga: se usa otro de los que declara la página. Sin red
+      fallan todos y no quiere decir nada. */
+  iconFailed: (url) => { if (navigator.onLine) send('icon:failed', url); },
 
   /** Tus equipos: otros Prism emparejados (src/link.cjs). */
   link: {

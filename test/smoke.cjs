@@ -259,6 +259,20 @@ const server = http.createServer((req, res) => {
     setTimeout(() => { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('no es una imagen'); }, 600);
     return undefined;
   }
+  /* Como ollama.com: declara varios íconos y los grandes, que Chromium entrega
+     primero, no cargan. */
+  if (req.url.startsWith('/iconos')) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end('<title>Íconos</title><link rel="icon" type="image/png" sizes="16x16" href="/icono-bueno.png"><link rel="icon" type="image/png" sizes="192x192" href="/icono-192.png"><link rel="icon" type="image/png" sizes="512x512" href="/icono-512.png"><body>íconos</body>');
+  }
+  if (req.url === '/icono-bueno.png') {
+    res.writeHead(200, { 'Content-Type': 'image/png' });
+    return res.end(fs.readFileSync(path.join(__dirname, '..', 'build', 'icon.png')));
+  }
+  if (/^\/icono-(192|512)\.png$/.test(req.url)) {
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    return res.end('no es una imagen');
+  }
   const body = PAGES[req.url.split('?')[0]];
   res.writeHead(body ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8' });
   res.end(body || 'no');
@@ -1951,6 +1965,22 @@ app.whenReady().then(async () => {
   const visto = new Set();
   for (let t = 0; t < 12; t++) { visto.add(await iconoRoto()); await sleep(80); }
   ok('y al reacomodar la barra no pestañea', visto.size === 1 && visto.has('mundito'), [...visto].join(', '));
+
+  /* El favorito de Ollama de Fran (6/12/2026): guardado con un ícono que da
+     404, en el globo para siempre aunque la página declare otros que andan. */
+  ctx.library.addBookmark({ url: `${BASE}/iconos?fav`, title: 'Íconos', favicon: `${BASE}/icono-192.png` });
+  ctx.send('library:changed');
+  await sleep(300);
+  const idIconos = ctx.tabs.create({ url: `${BASE}/iconos` });
+  const tabIconos = ctx.tabs.list.find((t) => t.id === idIconos);
+  ok('de varios íconos, la pestaña llega al que carga', await until(() => js(`document.querySelector('.pr-tab[data-id="${idIconos}"] .pr-tab__icon img')?.src === '${BASE}/icono-bueno.png'`), 6000), `${tabIconos.favicon} de ${JSON.stringify(tabIconos.icons)}`);
+  ok('Chromium entregaba primero uno roto', tabIconos.icons[0] !== `${BASE}/icono-bueno.png`, JSON.stringify(tabIconos.icons));
+  ok('y el favorito guardado con el roto lo toma solo', await until(() => js(`[...document.querySelectorAll('.pr-bm:not([data-state="closing"])')].find((x) => x.textContent.trim() === 'Íconos')?.querySelector('img:not([data-state="closing"])')?.src === '${BASE}/icono-bueno.png'`), 4000), ctx.library.listBookmarks().find((b) => b.title === 'Íconos')?.favicon);
+  ok('la interfaz usa la Inter que trae la app', await js(`[...document.fonts].some((f) => f.family.replace(/["']/g, '') === 'Inter' && f.status === 'loaded')`));
+  ctx.tabs.navigate(idIconos, 'prism://nueva');
+  ctx.tabs.close(idIconos);
+  ctx.library.removeBookmark(`${BASE}/iconos?fav`);
+  ctx.send('library:changed');
 
   console.log('\n11d. Incógnito');
   const g = ctx.openIncognito();
