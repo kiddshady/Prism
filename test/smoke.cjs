@@ -1227,12 +1227,26 @@ app.whenReady().then(async () => {
   }, 8000));
   const pay = { f: frameDe('/campos'), sel: '#pay' };
   /* sendInputEvent no lleva un clic adentro de un iframe de otro proceso:
-     enfoca el <iframe> y nada más. Así que el clic va (le da el foco al
-     iframe) y el campo se enfoca por script. El clic en la lista y las
-     teclas, que son los que tienen que ser de verdad, van por sendInputEvent. */
-  const enfocar = () => pay.f.executeJavaScript(`document.getElementById('n').focus(); true`);
-  await clickIn(iwc, '#n', pay);
-  await sleep(150);
+     enfoca el <iframe> y nada más. El del protocolo de DevTools sí llega. */
+  const clicEnIframe = async (sel) => {
+    const r = await iwc.executeJavaScript(`(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return { x: r.left + 40, y: r.top + 15 }; })()`);
+    if (!iwc.debugger.isAttached()) iwc.debugger.attach();
+    for (const type of ['mousePressed', 'mouseReleased']) await iwc.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...r, button: 'left', clickCount: 1 });
+  };
+  const enfocar = () => clicEnIframe('#pay');
+  /* La publicidad se hace la enfocada todo el tiempo, como la que encontró la
+     auditoría del 6/12/2026: se quedaba con el número y el código. */
+  await frameDe('/anuncio').executeJavaScript(`setInterval(() => { const n = document.getElementById('n'); n.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); parent.postMessage({ prismPay: 'anchor', rect: { x: 0, y: -180, w: 200, h: 30 } }, '*'); }, 30); true`);
+  await clickIn(iwc, '#nom');
+  ok('un campo de la página cuelga la lista aunque un iframe insista', await until(() => conLista(iwc)));
+  await sleep(250);
+  await elegir(iwc);
+  ok('elegir ahí completa la página', await until(async () => (await iwc.executeJavaScript(`document.getElementById('nom').value`)) === 'Fran Pavez'));
+  await sleep(300);
+  ok('y la publicidad que se hacía la enfocada no recibe la tarjeta', await frameDe('/anuncio').executeJavaScript(`document.getElementById('n').value`) === '');
+  await frameDe('/anuncio').executeJavaScript(`document.getElementById('n').focus(); true`);
+  await sleep(500);
+  ok('ni aunque tome el foco de verdad: la lista no se abre sola', !(await conLista(iwc)));
   await enfocar();
   ok('el campo del iframe cuelga la lista en la página de arriba', await until(() => conLista(iwc)));
   await sleep(250);
@@ -1541,13 +1555,38 @@ app.whenReady().then(async () => {
   await until(() => ctx.tabs.active.title === 'Presentar' && !ctx.tabs.active.loading);
   await sleep(300);
   await clicPagina('#b');
-  ok('presentar abre el selector de Prism', await until(() => js(`!!document.querySelector('.op-modal .pr-source')`), 8000));
+  const permiso = (cual) => js(`(() => { const b = [...document.querySelectorAll('.op-modal__foot .op-btn')].find((x) => x.textContent.trim() === '${cual}'); b?.click(); return !!b; })()`);
+  const preguntaPantalla = () => until(() => js(`!!document.querySelector('.op-modal .pr-ask') && document.querySelector('.op-modal').innerText.includes('ver tu pantalla')`), 8000);
+  ok('presentar pregunta antes, sin ofrecer recordarlo', await preguntaPantalla() && await js(`!document.querySelector('.op-modal .pr-remember')`));
+  await sleep(700);
+  await permiso('Permitir');
+  ok('y permitir abre el selector de Prism', await until(() => js(`!!document.querySelector('.op-modal .pr-source')`), 8000));
   await sleep(700);
   await js(`[...document.querySelectorAll('.op-modal__foot .op-btn')].find((b) => b.textContent.includes('Compartir')).click()`);
   const presenta = () => ctx.tabs.active.view.webContents.executeJavaScript('window.__r || null');
   ok('y compartir le da el video a la página', await until(async () => String(await presenta()).startsWith('stream video'), 6000), String(await presenta()));
   ok('la pestaña que presenta no se duerme', ctx.tabs.active.usesMedia === true);
   await until(() => js(`!document.querySelector('.op-scrim')`));
+
+  /* El pedido viejo, que no pasa por el selector: hasta la 1.23.6 le daba la
+     pantalla entera y el sonido a cualquier página, sin preguntar. */
+  for (const acepta of [false, true]) {
+    const vieja = ctx.tabs.create({ url: `${BASE}/dos` });
+    const tv = ctx.tabs.list.find((t) => t.id === vieja);
+    await until(() => tv.title === 'Página dos' && tv.shown && !tv.loading);
+    const antes = hits['/captura'] || 0;
+    tv.view.webContents.executeJavaScript(`navigator.mediaDevices.getUserMedia({ audio: { mandatory: { chromeMediaSource: 'desktop' } }, video: { mandatory: { chromeMediaSource: 'desktop' } } }).then(() => { navigator.sendBeacon('/captura'); window.__v = 'la tiene'; }, (e) => { window.__v = e.name; }); 1`).catch(() => {});
+    ok('la captura vieja de la pantalla también pregunta', await preguntaPantalla());
+    await sleep(700);
+    await permiso(acepta ? 'Permitir' : 'Bloquear');
+    if (acepta) ok('y aun aceptada, sin selector se corta la página', await until(() => tv.crashed, 5000));
+    else ok('bloqueada, la página no la recibe', await until(async () => (await tv.view.webContents.executeJavaScript('window.__v || null')) === 'NotAllowedError', 5000));
+    await sleep(400);
+    ok('y no le llegó nada', (hits['/captura'] || 0) === antes);
+    await until(() => js(`!document.querySelector('.op-scrim')`));
+    ctx.tabs.navigate(vieja, 'prism://nueva');
+    ctx.tabs.close(vieja);
+  }
 
   /* Presentar (Slides, el PDF) en una pestaña compartida: la pantalla
      completa queda adentro de la pestaña, como en Chrome. La ventana no

@@ -192,10 +192,14 @@ addEventListener('message', (e) => {
   if (!frameEl) return;
   const fr = frameEl.getBoundingClientRect();
   const cs = getComputedStyle(frameEl);
+  /* Adentro de su iframe, diga lo que diga: si no, uno podía colgar la lista
+     debajo del campo de otro. */
+  const x = Math.min(Math.max(0, r.x), frameEl.clientWidth);
+  const y = Math.min(Math.max(0, r.y), frameEl.clientHeight);
   const rect = {
-    x: r.x + fr.left + frameEl.clientLeft + parseFloat(cs.paddingLeft || 0),
-    y: r.y + fr.top + frameEl.clientTop + parseFloat(cs.paddingTop || 0),
-    w: r.w, h: r.h,
+    x: x + fr.left + frameEl.clientLeft + parseFloat(cs.paddingLeft || 0),
+    y: y + fr.top + frameEl.clientTop + parseFloat(cs.paddingTop || 0),
+    w: Math.min(Math.max(0, r.w), frameEl.clientWidth - x), h: Math.min(Math.max(0, r.h), frameEl.clientHeight - y),
   };
   if (IS_TOP) openRemote(rect);
   else parent.postMessage({ prismPay: 'anchor', rect }, '*');
@@ -215,7 +219,16 @@ if (!IS_TOP) {
     parent.postMessage({ prismPay: 'anchor', rect: { x: r.left, y: r.top, w: r.width, h: r.height } }, '*');
   }
 
-  document.addEventListener('focusin', (e) => { if (isCardField(e.target)) openCard(e.target); }, true);
+  /* Solo si al campo llegó la persona: con un clic o con Tab. El foco que se
+     da el iframe solo (o un focusin inventado) no pide nada. */
+  let hand = 0;         // el último clic de la persona en este iframe
+  document.addEventListener('focusin', (e) => {
+    if (e.isTrusted && Date.now() - hand < 1000 && isCardField(e.target)) openCard(e.target);
+  }, true);
+  document.addEventListener('keyup', (e) => {
+    // El Tab se aprieta en el campo de antes y se suelta en este.
+    if (e.isTrusted && e.key === 'Tab' && !state && isCardField(document.activeElement)) openCard(document.activeElement);
+  }, true);
   document.addEventListener('focusout', (e) => {
     if (e.target !== cardEl) return;
     seq++;
@@ -223,7 +236,9 @@ if (!IS_TOP) {
     ipcRenderer.send('pay:blur');
   }, true);
   document.addEventListener('pointerdown', (e) => {
-    if (e.isTrusted && e.target === document.activeElement && !state && isCardField(e.target)) openCard(e.target);
+    if (!e.isTrusted) return;
+    hand = Date.now();
+    if (e.target === document.activeElement && !state && isCardField(e.target)) openCard(e.target);
   }, true);
   document.addEventListener('keydown', (e) => {
     if (!e.isTrusted || !state || e.target !== cardEl) return;
@@ -340,9 +355,11 @@ if (IS_TOP) {
   /* Un campo de tarjeta de un iframe: la lista la pide este documento (el
      proceso principal la da solo si un iframe acaba de pedirla). */
   openRemote = async (rect) => {
-    const seq = ++openSeq;
+    // El número recién se gasta con la lista en la mano: un mensaje de más no corta la de otro campo.
+    const seq = openSeq;
     const found = await ipcRenderer.invoke('pay:menu').catch(() => []);
     if (seq !== openSeq || !found.length) return;
+    openSeq++;
     const r = new DOMRect(rect.x, rect.y, rect.w, rect.h);
     show({ el: null, rect: () => r, remote: true, kind: 'card' }, found, 'card');
   };
@@ -362,7 +379,7 @@ if (IS_TOP) {
     if (!it || !a) return;
     close();
     if (a.kind === 'card') {
-      await ipcRenderer.invoke('pay:fill', it.id).catch(() => false);
+      await ipcRenderer.invoke('pay:fill', it.id, a.remote).catch(() => false);
       a.el?.focus();
       return;
     }

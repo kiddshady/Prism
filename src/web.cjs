@@ -188,6 +188,33 @@ function createWeb(ctx, { partition = 'persist:prism', private: priv = false } =
     return 'prompt';
   }
 
+  /* Ver la pantalla llega como 'media' sin tipos (desde Electron 45, como
+     'display-capture'), y son dos pedidos que acá se ven idénticos:
+     · getDisplayMedia, el de Meet. Después abre el selector propio, más abajo.
+     · getUserMedia con chromeMediaSource, el viejo. No pasa por ningún
+       selector: un sí le da la pantalla entera y el sonido de la compu.
+     Hasta la 1.23.6 se contestaba que sí a los dos, y cualquier página podía
+     grabar la pantalla sin preguntar. Ahora se pregunta siempre, y no se
+     recuerda. El moderno llama al selector adentro del mismo sí: si no lo
+     llamó, era el viejo (que Chrome tampoco le da a un sitio) y se corta la
+     página ahí, antes de que le llegue un cuadro. */
+  let pickerCalls = 0;
+  function askScreen(wc, details, callback) {
+    const origin = omni.originOf(details?.requestingUrl || details?.securityOrigin || wc?.getURL?.());
+    if (!origin || !wc) return callback(false);
+    ctx.prompts.permission({ origin, what: 'ver tu pantalla', keys: ['display-capture'], once: true, wcId: wc.id })
+      .then(({ allow }) => {
+        if (!allow || wc.isDestroyed()) return callback(false);
+        const before = pickerCalls;
+        callback(true);
+        if (pickerCalls === before && !wc.isDestroyed()) {
+          console.error('[pantalla] pedido sin selector, se corta la página:', origin);
+          wc.forcefullyCrashRenderer();
+        }
+      })
+      .catch(() => callback(false));
+  }
+
   web.setPermissionRequestHandler((wc, permission, answer, details) => {
     /* Una pestaña con cámara o micrófono está en una llamada aunque nadie
        hable: no se duerme (tabs.cjs, canSleep). */
@@ -196,11 +223,7 @@ function createWeb(ctx, { partition = 'persist:prism', private: priv = false } =
       answer(yes);
     };
     if (ALLOW.has(permission)) return callback(true);
-    /* Compartir pantalla (getDisplayMedia) llega como 'media' sin tipos
-       (desde Electron 45, como 'display-capture'). La que pregunta es el
-       selector propio, más abajo (setDisplayMediaRequestHandler): acá solo se
-       le abre la puerta. Negado acá, ni aparecía, y Meet no podía presentar. */
-    if (permission === 'display-capture' || (permission === 'media' && !(details?.mediaTypes || []).length)) return callback(true);
+    if (permission === 'display-capture' || (permission === 'media' && !(details?.mediaTypes || []).length)) return askScreen(wc, details, callback);
     if (permission === 'fileSystem' && !fileWrite(details)) return callback(true);
     const origin = omni.originOf(details?.requestingUrl || wc?.getURL?.());
     if (!origin) return callback(false);
@@ -291,6 +314,7 @@ function createWeb(ctx, { partition = 'persist:prism', private: priv = false } =
      pantalla completa (Windows no captura el audio de una ventana suelta);
      el de una pestaña, siempre. */
   web.setDisplayMediaRequestHandler(async (request, callback) => {
+    pickerCalls++;   // antes de cualquier espera: askScreen lo mira en el acto
     try {
       const wc = request.frame && webContents.fromFrame(request.frame);
       const [sources, tabs] = await Promise.all([

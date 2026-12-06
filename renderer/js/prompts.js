@@ -27,7 +27,7 @@ const ICON = {
   camera: 'camera', microphone: 'mic', geolocation: 'location', notifications: 'bell',
   'clipboard-read': 'copy', midi: 'music', midiSysex: 'music', 'idle-detection': 'clock',
   'window-management': 'window', openExternal: 'external', 'storage-access': 'passKey', 'top-level-storage-access': 'passKey',
-  'fileSystem:write': 'file',
+  'fileSystem:write': 'file', 'display-capture': 'screen',
 };
 
 const pretty = (origin) => String(origin || '').replace(/^https:\/\//, '');
@@ -47,9 +47,9 @@ async function askPermission(req, signal) {
       <div class="pr-ask__icon">${Icons.svg(icon)}</div>
       <div class="pr-ask__text"><span class="pr-ask__origin">${esc(pretty(req.origin))}</span> quiere ${esc(req.what)}.</div>
     </div>
-    <label class="pr-remember"><button class="op-check is-on" id="p-remember" aria-label="Recordar">${Icons.svg('check')}</button> Recordar la respuesta para este sitio</label>`;
+    ${req.once ? '' : `<label class="pr-remember"><button class="op-check is-on" id="p-remember" aria-label="Recordar">${Icons.svg('check')}</button> Recordar la respuesta para este sitio</label>`}`;
   const check = body.querySelector('#p-remember');
-  body.querySelector('.pr-remember').addEventListener('click', (e) => { e.preventDefault(); check.classList.toggle('is-on'); });
+  body.querySelector('.pr-remember')?.addEventListener('click', (e) => { e.preventDefault(); check.classList.toggle('is-on'); });
 
   const v = await modal({
     title: 'Permiso',
@@ -63,7 +63,7 @@ async function askPermission(req, signal) {
     ],
   });
   if (!v) return { allow: false, remember: false };
-  return { allow: v === 'allow', remember: check.classList.contains('is-on') };
+  return { allow: v === 'allow', remember: !!check?.classList.contains('is-on') };
 }
 
 /* Qué se comparte de sonido según lo elegido. Una pestaña lleva el suyo (y

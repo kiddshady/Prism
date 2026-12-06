@@ -286,9 +286,13 @@ el instalador le saca a `file://` el privilegio de leer otros archivos.
   flag tiene que estar en la línea de comandos de verdad. Los scripts lo
   pasan, y la app instalada que arranca sin él se relanza una vez con él
   (adelante del `--`, o se lee como un link).
-- **Compartir pantalla llega como `media` sin tipos.** `getDisplayMedia` pasa
-  primero por el manejador de permisos; negado ahí, el selector propio ni
-  aparece. Desde Electron 45 va a llegar como `display-capture`.
+- **Compartir pantalla llega como `media` sin tipos, y no viene sola.**
+  `getDisplayMedia` pasa primero por el manejador de permisos (desde Electron
+  45, como `display-capture`), pero el `getUserMedia` viejo con
+  `chromeMediaSource` llega idéntico y no pasa por el selector: un sí le da la
+  pantalla entera y el sonido. Hasta la 1.23.6 cualquier página podía grabar
+  la pantalla. Se pregunta siempre, y si al sí no le sigue el selector, se
+  corta la página (`askScreen` en web.cjs).
 - **Apagar Windows no pasa por `before-quit`.** Electron no lo emite cuando
   la sesión de Windows termina, y Prism vive en la bandeja: lo normal es
   apagar con él abierto. Windows le avisa a cada ventana (también a la

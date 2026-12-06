@@ -214,21 +214,39 @@ function createPasswords(ctx) {
     id: it.id, title: it.title, brand: V.brandName(V.brandOf(it.number)), last4: it.number.slice(-4), expiry: V.shortExpiry(it.expiry),
   }));
 
+  /* El iframe que dice tener el foco tiene que tenerlo. Una publicidad
+     inventaba un `focusin` en un campo suyo mientras la persona completaba el
+     de la tienda, quedaba anotada como "el campo enfocado" y recibía la
+     tarjeta. El aviso del foco puede llegar un instante después del pedido. */
+  async function hasFocus(wc, frame) {
+    for (let i = 0; i < 10; i++) {
+      if (wc.isDestroyed()) return false;
+      if (sameFrame(wc.focusedFrame, frame)) return true;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    return false;
+  }
+
   /* Se enfocó un campo de tarjeta (en la página o en un iframe). */
-  ipcMain.handle('pay:query', (e) => {
+  ipcMain.handle('pay:query', async (e) => {
     const frame = payFrame(e);
     if (!frame) return [];
     const list = cardList();
     if (!list.length) return [];
+    if (frame.parent && !(await hasFocus(e.sender, frame))) return [];
     watchInput(e.sender);
     pays.set(e.sender.id, { frame, url: frame.url, at: Date.now() });
     return list;
   });
 
-  /* El documento principal pide la lista para colgarla sobre el iframe que la pidió. */
+  /* El documento principal pide la lista para colgarla sobre el iframe que la
+     pidió. Una vez por pedido, y nunca si el campo enfocado es de la página:
+     un iframe que repite su mensaje no la mueve ni se la roba. */
   ipcMain.handle('pay:menu', (e) => {
     const frame = payFrame(e);
-    if (!frame || frame.parent || !payOf(e.sender)) return [];
+    const p = payOf(e.sender);
+    if (!frame || frame.parent || !p || p.hung || sameFrame(p.frame, frame) || !sameFrame(e.sender.focusedFrame, p.frame)) return [];
+    p.hung = true;
     return cardList();
   });
 
@@ -250,12 +268,15 @@ function createPasswords(ctx) {
     try { p.frame.send('pay:open', Number(state) || 0); } catch { /* el iframe ya no está */ }
   });
 
-  ipcMain.handle('pay:fill', (e, id) => {
+  /* Elige siempre el documento principal. `remote`: la lista colgaba de un
+     campo de un iframe, y va a ese; si no, era de un campo de la página, y el
+     último iframe que haya pedido la lista no pinta nada. */
+  ipcMain.handle('pay:fill', (e, id, remote) => {
     const wc = e.sender;
     const frame = payFrame(e);
     const p = payOf(wc);
-    // Elige la lista: la del frame enfocado, o la del documento principal sobre el iframe.
-    if (!frame || !p || !(sameFrame(frame, p.frame) || !frame.parent)) return false;
+    if (!frame || frame.parent || !p) return false;
+    if (remote ? sameFrame(p.frame, frame) || !sameFrame(wc.focusedFrame, p.frame) : !sameFrame(p.frame, frame)) return false;
     if (Date.now() - (gestures.get(wc.id) || 0) > GESTURE_MS) return false;
     const it = vault.get(String(id));
     if (!it || !V.isCard(it)) return false;

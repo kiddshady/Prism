@@ -44,8 +44,9 @@ function createPrompts(ctx) {
   }
 
   return {
-    permission: ({ origin, what, keys, wcId }) =>
-      ask('permission', { origin, what, keys }, { allow: false, remember: false }, wcId),
+    /** `once`: vale para este pedido y nada más, no se ofrece recordarlo. */
+    permission: ({ origin, what, keys, wcId, once = false }) =>
+      ask('permission', { origin, what, keys, once }, { allow: false, remember: false }, wcId),
     pickSource: ({ origin, sources }) => ask('display', { origin, sources }, null),
     /** Una pregunta de Prism (no de un sitio): sí o no. Sin respuesta, no.
         La pidió la persona (Ctrl+Mayús+Q desde una página, la bandeja), así
