@@ -86,6 +86,7 @@ function createTabs(ctx) {
   const byWc = new Map();
   let insets = { top: 84, right: 8, bottom: 26, left: 8 };
   let fullscreen = false;
+  let focusOnThaw = false;         // se cambió de pestaña con un overlay abierto
   let frozen = false;
   const attached = new Map();   // vista → lugar que ocupa (0: la hoja o su izquierda · 1: la derecha)
   const splits = [];            // pares { a, b, ratio }
@@ -355,7 +356,7 @@ function createTabs(ctx) {
     });
     for (const id of sharing) {
       const t = get(id);
-      if (!t?.view || t.away || t.view.webContents.isDestroyed()) { sharing.delete(id); continue; }
+      if (!t?.view?.webContents || t.away || t.view.webContents.isDestroyed()) { sharing.delete(id); continue; }
       if (!want.has(t.view)) want.set(t.view, SHARED_SLOT);
     }
     for (const id of peeking) {
@@ -411,8 +412,16 @@ function createTabs(ctx) {
     t.view = view;
     t.shown = false;
     const wc = view.webContents;
+    t.wcId = wc.id;
     byWc.set(wc.id, t);
     wire(t, wc);
+    /* La página se cerró sola (window.close(), el «Cerrar esta ventana» de un
+       login): la pestaña se va con ella. Quedaba muerta, y tocarla tiraba
+       error. Un respiro antes: si lo que se cierra es la ventana de Prism, no
+       es esto y la sesión no se toca. */
+    wc.once('destroyed', () => setTimeout(() => {
+      if (t.view === view && get(t.id) === t && ctx.win && !ctx.win.isDestroyed()) close(t.id);
+    }, 0));
     return view;
   }
 
@@ -426,9 +435,15 @@ function createTabs(ctx) {
       try { ctx.win.contentView.removeChildView(view); } catch { /* nada */ }
       attached.delete(view);
     }
-    byWc.delete(view.webContents.id);
+    byWc.delete(t.wcId);
     t.view = null;
     t.shown = false;
+    // Eran de esa vista. Con `painted` puesto, la próxima se quedaba con el
+    // lienzo oscuro, y una página sin fondo salía negro sobre negro.
+    t.painted = false;
+    t.audible = false;
+    t.usesMedia = false;
+    t.tabFullscreen = false;
     const close = () => { try { view.webContents.close(); } catch { /* ya estaba cerrada */ } };
     if (leaving) leaving.then(close, close);
     else close();
@@ -474,7 +489,10 @@ function createTabs(ctx) {
       t.favicon = library.faviconFor(url);
       t.icons = [];
       t.everCommitted = true;
-      if (!t.shown) { t.shown = true; syncAttached(); }
+      // Siempre, no solo la primera vez: volver desde una página de error
+      // tiene que traer la vista que el error sacó.
+      t.shown = true;
+      syncAttached();
       // Despertar no es visitar: la página ya estaba abierta.
       if (t.waking) t.waking = false;
       else library.visit(url, wc.getTitle() === url ? '' : wc.getTitle());
@@ -842,6 +860,7 @@ function createTabs(ctx) {
 
   function toInternal(t, page) {
     if (t.view) destroyView(t);
+    if (fullscreen && t.id === activeId) setFullscreen(false);
     t.internal = page;
     t.url = omni.internalUrl(page);
     t.title = omni.INTERNAL[page];
@@ -870,14 +889,24 @@ function createTabs(ctx) {
     const t = get(id);
     if (!t) return;
     const changed = activeId !== t.id;
-    if (changed) { const prev = active(); if (prev) prev.lastSeen = Date.now(); }
+    const prev = active();
+    if (changed && prev) prev.lastSeen = Date.now();
     activeId = t.id;
+    /* Cambiar de pestaña sale de la pantalla completa del video, como en
+       Chrome: la otra quedaba sin pestañas ni barra. */
+    if (changed && fullscreen) {
+      prev?.view?.webContents?.executeJavaScript('document.fullscreenElement && document.exitFullscreen()', true).catch(() => {});
+      setFullscreen(false);
+    }
     if (!t.internal && !t.view) wake(t);              // una dormida se despierta al mirarla
     const p = partnerOf(t.id);                        // y en un par, se ven las dos
     if (p && !p.internal && !p.view) wake(p);
     syncAttached();
     if (changed) ctx.send('page:hover', '');
-    if (focusPage && t.view && t.shown && !t.away) t.view.webContents.focus();
+    /* Con un menú o un modal abierto la vista está corrida afuera: el teclado
+       se iba a una página que no se ve, y Escape no cerraba nada. */
+    if (frozen) focusOnThaw = focusPage && !!t.view;
+    else if (focusPage && t.view && t.shown && !t.away) t.view.webContents.focus();
     emit();
   }
 
@@ -1209,8 +1238,9 @@ function createTabs(ctx) {
       // Si el foco estaba en la página antes del overlay, vuelve a ella.
       if (t?.view && !t.away && ctx.win?.isFocused()) {
         const chromeFocused = ctx.win.webContents.isFocused();
-        if (!chromeFocused) t.view.webContents.focus();
+        if (!chromeFocused || focusOnThaw) t.view.webContents.focus();
       }
+      focusOnThaw = false;
     }
   }
 

@@ -113,6 +113,8 @@ const PAGES = {
      flechas y el Enter que el iframe le pasa a la lista de arriba. */
   '/pago-iframe-mismo': '<title>Pago mismo</title><body style="margin:0"><div style="padding:40px"><iframe id="pay" src="/campos" width="420" height="44" style="border:0;display:block"></iframe></div></body>',
   '/anuncio': '<body style="margin:0"><input id="n" autocomplete="cc-number" style="width:200px;height:30px"></body>',
+  '/completa': '<title>Completa</title><body><div id="d" style="width:200px;height:100px;background:red">v</div></body>',
+  '/sin-fondo': '<title>Sin fondo</title><p>hola',
   '/geo': '<title>Geo</title><body><script>navigator.geolocation.getCurrentPosition(()=>{},()=>{})</script></body>',
   /* Una página que abre cosas sola (sin que nadie la toque): una ventana y una
      pestaña al cargar. Y un botón que abre una ventana con un click de verdad. */
@@ -1076,6 +1078,28 @@ app.whenReady().then(async () => {
   await js(`document.querySelector('[data-o=save]').click()`);
   ok('actualizar la reemplaza', await until(() => V.get(V.list()[0].id).password === 'nueva'));
   ok('el panel de la oferta se va', await until(() => js(`!document.querySelector('.pr-offer')`)));
+  /* El mismo usuario en otro subdominio puede ser otra cuenta: se ofrece
+     guardarla aparte. Antes "Actualizar" pisaba la del primero. */
+  {
+    const campus = await V.save({ title: 'Campus', username: 'fran', password: 'campus', urls: [`${BASE.replace('127.0.0.1', 'campus.prueba.localhost')}`] });
+    const id = ctx.tabs.create({ url: `${BASE.replace('127.0.0.1', 'correo.prueba.localhost')}/login` });
+    const t = ctx.tabs.list.find((x) => x.id === id);
+    await until(() => t.title === 'Login' && t.shown && !t.loading);
+    await sleep(400);
+    const c = t.view.webContents;
+    await c.executeJavaScript(`document.getElementById('u').value = 'fran'; document.getElementById('p').value = 'correo'; true`);
+    const r = await c.executeJavaScript(`(() => { const r = document.getElementById('b').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+    c.focus();
+    for (const type of ['mouseDown', 'mouseUp']) c.sendInputEvent({ type, ...r, button: 'left', clickCount: 1 });
+    ok('el mismo usuario en otro subdominio se ofrece guardar, no actualizar', await until(() => js(`document.querySelector('.pr-offer') ? document.querySelector('.pr-pop__title').textContent.includes('Guardar') || document.querySelector('.pr-pop__title').textContent.includes('guardar') : false`), 6000));
+    await js(`document.querySelector('[data-o=save]')?.click()`);
+    const nueva = () => V.list().find((it) => it.urls[0]?.includes('correo.prueba.localhost'));
+    ok('y la del primero queda como estaba', await until(() => !!nueva()) && V.get(nueva().id).password === 'correo' && V.get(campus.id).password === 'campus');
+    if (nueva()) await V.remove(nueva().id);
+    await V.remove(campus.id);
+    ctx.tabs.close(id);
+    await until(() => js(`!document.querySelector('.pr-offer')`));
+  }
   ok('otro sitio no recibe nada', V.findFor(BASE.replace('127.0.0.1', 'localhost') + '/login').length === 0);
   await js(`document.getElementById('btn-pass').click()`);
   ok('la llave abre el panel con la lista', await until(() => js(`document.querySelectorAll('.pr-pass__row').length === 1`)));
@@ -1547,6 +1571,49 @@ app.whenReady().then(async () => {
   const emergente = BrowserWindow.getAllWindows().find((w) => w !== win && !w.isDestroyed() && w.webContents.getURL().includes('/dos'));
   ok('y su título dice primero de qué sitio es', await until(() => emergente?.getTitle().startsWith('127.0.0.1 · ')), emergente?.getTitle());
   emergente?.destroy();
+
+  console.log('\n10d2. Pestañas: cerrarse solas, errores, pantalla completa');
+  {
+    const abrir = async (p, title) => { const id = ctx.tabs.create({ url: `${BASE}${p}` }); const t = ctx.tabs.list.find((x) => x.id === id); await until(() => t.title === title && t.shown && !t.loading); return t; };
+    const puesta = (t) => ctx.win.contentView.children.includes(t.view);
+    const base = ctx.tabs.active.id;
+    const solo = await abrir('/dos', 'Página dos');
+    const cuantas = ctx.tabs.list.length;
+    solo.view.webContents.executeJavaScript('window.close()').catch(() => {});
+    ok('una página que se cierra sola se lleva su pestaña', await until(() => ctx.tabs.list.length === cuantas - 1 && !ctx.tabs.list.includes(solo)));
+    ok('y queda activa otra, viva', !!ctx.tabs.active && ctx.tabs.active !== solo);
+
+    const t = await abrir('/sin-fondo', 'Sin fondo');
+    const claro = async () => { const img = await t.view.webContents.capturePage({ x: 300, y: 300, width: 2, height: 2 }); return img.toBitmap()[0] === 255; };
+    ok('una página sin fondo se ve blanca', await until(claro));
+    await ctx.tabs.navigate(t.id, 'http://127.0.0.1:9/');
+    ok('una que no carga muestra el error', await until(() => !!t.error && !puesta(t)));
+    t.view.webContents.navigationHistory.goBack();
+    ok('volver atrás trae la página de nuevo', await until(() => !t.error && puesta(t)));
+    ctx.tabs.navigate(t.id, 'prism://nueva');
+    await until(() => t.internal === 'nueva');
+    ctx.tabs.navigate(t.id, `${BASE}/sin-fondo`);
+    await until(() => t.title === 'Sin fondo' && t.shown && !t.loading);
+    ok('pasando por Nueva pestaña, sigue blanca', await until(claro));
+
+    const v = await abrir('/completa', 'Completa');
+    await v.view.webContents.executeJavaScript('d.requestFullscreen().then(() => 1)', true);
+    ok('la página entra en pantalla completa', await until(() => ctx.tabs.fullscreen));
+    const otra = ctx.tabs.create({});
+    ok('abrir una pestaña sale de la pantalla completa', await until(() => !ctx.tabs.fullscreen) && await until(() => js(`!document.getElementById('app').classList.contains('is-fullscreen')`)));
+    ok('y la página también salió', await until(() => v.view.webContents.executeJavaScript('!document.fullscreenElement')));
+
+    ctx.tabs.activate(v.id);
+    await sleep(300);
+    await js(`document.getElementById('btn-menu').click()`);
+    await until(() => js(`!!document.querySelector('.op-menu') && document.getElementById('freeze').classList.contains('is-on')`));
+    ctx.tabs.activate(t.id);
+    ok('cambiar de pestaña cierra el menú', await until(() => js(`!document.querySelector('.op-menu')`)));
+    ok('y muestra la nueva, con el teclado', await until(() => puesta(t) && t.view.getBounds().x >= 0 && t.view.webContents.isFocused()));
+    for (const id of [otra, v.id, t.id]) ctx.tabs.close(id);
+    ctx.tabs.activate(base);
+    await sleep(300);
+  }
 
   console.log('\n10e. Compartir la pantalla');
   /* getDisplayMedia llega al manejador de permisos como "media" sin tipos: antes

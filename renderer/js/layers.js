@@ -9,9 +9,26 @@ import { Icons } from './icons.js';
 import { Menu, Modal, Tooltip } from './overlays.js';
 import { exit, scrollFade, dissolve, glideSize } from './motion.js';
 import * as Freeze from './freeze.js';
+import { S, on } from './state.js';
 
 const EDGE = 10;
 const layer = () => document.getElementById('op-layer');
+
+/* Cambiar de pestaña (con el teclado, o porque un link abrió otra) cierra el
+   menú y el panel, que eran de la anterior: quedaban encima de su foto, con
+   la pestaña nueva tapada. Un modal espera su respuesta: sigue, y la foto de
+   abajo pasa a ser la de la pestaña nueva. */
+let modals = 0;
+let wasActive = null;
+on('tabs', () => {
+  if (S.activeId === wasActive) return;
+  const first = wasActive === null;
+  wasActive = S.activeId;
+  if (first) return;
+  if (modals) { Freeze.refresh(); return; }
+  if (Menu.isOpen) Menu.close();
+  closePopover();
+});
 
 /* ══ Menú ════════════════════════════════════════════════════════════════════ */
 
@@ -64,20 +81,24 @@ export function pointAnchor(x, y) {
 export async function modal(opts) {
   closePopover(true);
   Menu.close(true);
+  modals += 1;
   const release = await Freeze.hold();
   try {
     return await Modal.show(opts);
   } finally {
+    modals -= 1;
     Freeze.releaseAfter(release, 240);
   }
 }
 
 export async function confirm(opts) {
   closePopover(true);
+  modals += 1;
   const release = await Freeze.hold();
   try {
     return await Modal.confirm(opts);
   } finally {
+    modals -= 1;
     Freeze.releaseAfter(release, 240);
   }
 }

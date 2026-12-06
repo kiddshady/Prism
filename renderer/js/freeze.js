@@ -71,6 +71,23 @@ export function hold() {
   return ready.then(() => release);
 }
 
+/** Se cambió de pestaña con un modal abierto: la foto pasa a ser la de la nueva. */
+export function refresh() {
+  chain = chain.then(async () => {
+    if (!count || !frozen) return;
+    const shots = await api.page.snapshot().catch(() => []);
+    await Promise.all(imgs().map(async (el, slot) => {
+      const url = (shots || []).find((s) => s.slot === slot)?.url;
+      if (!url) { el.classList.remove('is-on'); return; }       // una página propia está en el DOM, no hace falta
+      el.style.width = `${el.parentElement.clientWidth}px`;
+      el.style.height = `${el.parentElement.clientHeight}px`;
+      el.src = url;
+      try { await el.decode(); } catch { /* una foto rota no frena nada */ }
+      el.classList.add('is-on');
+    }));
+  });
+}
+
 function thaw() {
   chain = chain.then(async () => {
     if (count || !frozen) return;
