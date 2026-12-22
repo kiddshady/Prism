@@ -47,13 +47,23 @@ function createLibrary({ historyDoc, bookmarksDoc, now = () => Date.now(), saveD
   /* url → { url, title, visits, last } */
   const index = new Map();
 
+  /* Lo que mira cada tecla de la barra, ya masticado. Con el historial lleno,
+     partir 12.000 direcciones y títulos por letra costaba ~50 ms. */
+  const lowUrl = (url) => url.toLowerCase().replace(/^https?:\/\/(www\.)?/, '');
+  const titleKeys = (title) => {
+    const low = String(title || '').toLowerCase();
+    return { low, words: `\n${low.split(/[\s\-–—|:·,.]+/).join('\n')}` };
+  };
+  const keyed = (e) => ({ ...e, host: bareHost(e.url), urlLow: lowUrl(e.url), titleKeys: titleKeys(e.title) });
+  const retitle = (e, title) => { if (e.title !== title) { e.title = title; e.titleKeys = titleKeys(title); } };
+
   function indexVisit(v) {
     const e = index.get(v.url);
     if (e) {
       e.visits += 1;
-      if (v.t >= e.last) { e.last = v.t; if (v.title) e.title = v.title; }
+      if (v.t >= e.last) { e.last = v.t; if (v.title) retitle(e, v.title); }
     } else {
-      index.set(v.url, { url: v.url, title: v.title || '', visits: 1, last: v.t });
+      index.set(v.url, keyed({ url: v.url, title: v.title || '', visits: 1, last: v.t }));
     }
   }
 
@@ -182,7 +192,7 @@ function createLibrary({ historyDoc, bookmarksDoc, now = () => Date.now(), saveD
       }
     }
     const e = index.get(url);
-    if (e) e.title = title;
+    if (e) retitle(e, title);
     let named = false;
     for (const b of bookmarks) if (b.url === url && !b.title) { b.title = title; b.at = now(); named = true; }
     if (named) touched();
@@ -289,7 +299,7 @@ function createLibrary({ historyDoc, bookmarksDoc, now = () => Date.now(), saveD
   function topSites(limit = 8) {
     const byHost = new Map();
     for (const e of index.values()) {
-      const host = bareHost(e.url);
+      const { host } = e;
       if (!host) continue;
       const cur = byHost.get(host);
       // Por host y no por URL: diez artículos de un mismo diario son UN sitio.
@@ -320,13 +330,11 @@ function createLibrary({ historyDoc, bookmarksDoc, now = () => Date.now(), saveD
    (es lo que autocompleta la barra); después, que alguna palabra del título
    empiece así; al final, que aparezca en cualquier parte de la URL. */
   function matchScore(e, q) {
-    const host = bareHost(e.url);
-    const urlLow = e.url.toLowerCase().replace(/^https?:\/\/(www\.)?/, '');
-    const title = (e.title || '').toLowerCase();
+    const { host, urlLow, titleKeys: title } = e;
     if (host.startsWith(q)) return 3;
     if (urlLow.startsWith(q)) return 2.6;
-    if (title.split(/[\s\-–—|:·,.]+/).some((w) => w.startsWith(q))) return 2;
-    if (urlLow.includes(q) || title.includes(q)) return 1;
+    if (title.words.includes(`\n${q}`)) return 2;
+    if (urlLow.includes(q) || title.low.includes(q)) return 1;
     return 0;
   }
 
@@ -352,7 +360,7 @@ function createLibrary({ historyDoc, bookmarksDoc, now = () => Date.now(), saveD
     if (history) for (const e of index.values()) consider(e, 'history', 0);
     for (const b of bookmarks) {
       const e = (history && index.get(b.url)) || { url: b.url, title: b.title, visits: 1, last: b.createdAt || 0 };
-      consider({ ...e, title: b.title || e.title }, 'bookmark', 60);
+      consider(keyed({ ...e, title: b.title || e.title }), 'bookmark', 60);
     }
 
     const items = [...scored.values()]
@@ -368,7 +376,7 @@ function createLibrary({ historyDoc, bookmarksDoc, now = () => Date.now(), saveD
       let best = null;
       if (history) {
         for (const e of index.values()) {
-          const host = bareHost(e.url);
+          const { host } = e;
           if (host.startsWith(q) && host !== q) {
             const f = frecency(e);
             if (!best || f > best.f) best = { host, f };
