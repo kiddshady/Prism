@@ -89,7 +89,8 @@ app.whenReady().then(async () => {
   ok('no deja un caché a medias', !fs.existsSync(cacheFile));
   red = 'ok';
   ok('cuando vuelve la red, se reintenta solo', await until(() => ab.ready, 5000));
-  ok('y guarda el caché', fs.existsSync(cacheFile) && !ab.error);
+  // El motor queda listo antes de que el caché termine de escribirse.
+  ok('y guarda el caché', await until(() => fs.existsSync(cacheFile)) && !ab.error);
   let llego = await llegaron();
   ok('bloquea lo de la lista y deja pasar lo demás', !llego.includes('ads') && llego.includes('ok'), llego.join());
 

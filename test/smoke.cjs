@@ -1568,7 +1568,8 @@ app.whenReady().then(async () => {
   ok('y la tarjeta avisa que la bloqueó', ctx.card.shown && !!aviso && (await aviso.webContents.executeJavaScript('document.body.innerText')).includes('Ventana emergente bloqueada'));
   await clicPagina('#b');
   ok('con un clic de verdad, la ventana se abre', await until(() => BrowserWindow.getAllWindows().length === ventanas + 1));
-  const emergente = BrowserWindow.getAllWindows().find((w) => w !== win && !w.isDestroyed() && w.webContents.getURL().includes('/dos'));
+  let emergente = null;
+  await until(() => { emergente = BrowserWindow.getAllWindows().find((w) => w !== win && !w.isDestroyed() && w.webContents.getURL().includes('/dos')); return emergente; });
   ok('y su título dice primero de qué sitio es', await until(() => emergente?.getTitle().startsWith('127.0.0.1 · ')), emergente?.getTitle());
   emergente?.destroy();
 

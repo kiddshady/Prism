@@ -145,6 +145,35 @@ async function askDisplay(req, signal) {
   return { id: pick, audio: kindOf(pick) !== 'window' && audioBox.classList.contains('is-on') };
 }
 
+/* El servidor pide usuario y contraseña (un router, una impresora). Sin https
+   viajan a la vista de la red, y se dice. */
+async function askLogin(req, signal) {
+  const body = document.createElement('div');
+  const plain = /^http:/i.test(req.origin);
+  body.innerHTML = `
+    <div class="pr-ask" style="margin-bottom:16px">
+      <div class="pr-ask__icon">${Icons.svg('passKey')}</div>
+      <div class="pr-ask__text"><span class="pr-ask__origin">${esc(pretty(req.origin))}</span> pide usuario y contraseña.${req.retry ? ' Los anteriores no sirvieron.' : ''}${plain ? ' La conexión no es segura: viajan sin cifrar.' : ''}</div>
+    </div>
+    <div class="op-field"><label class="op-field__label" for="l-user">Usuario</label><input class="op-input" id="l-user" spellcheck="false" autocomplete="off"></div>
+    <div class="op-field"><label class="op-field__label" for="l-pass">Contraseña</label><input class="op-input" id="l-pass" type="password" spellcheck="false" autocomplete="off"></div>`;
+  // Con el diálogo ya armado, a escribir (con `arm`, el modal no enfoca ningún campo).
+  setTimeout(() => body.querySelector('#l-user').focus(), ARM + 150);
+  const v = await modal({
+    title: 'Iniciar sesión',
+    body,
+    width: 420,
+    signal,
+    arm: ARM,
+    actions: [
+      { label: 'Cancelar', value: null },
+      { label: 'Entrar', value: 'ok', variant: 'primary' },
+    ],
+  });
+  if (v !== 'ok') return null;
+  return { user: body.querySelector('#l-user').value, password: body.querySelector('#l-pass').value };
+}
+
 /* La pide la persona (salir, reiniciar): sin armado, y el foco en la salida
    segura, porque un Enter de más no puede cortar una descarga. */
 async function askConfirm(req, signal) {
@@ -161,7 +190,7 @@ async function askConfirm(req, signal) {
   return v === true;
 }
 
-const ASK = { permission: askPermission, display: askDisplay, confirm: askConfirm };
+const ASK = { permission: askPermission, display: askDisplay, login: askLogin, confirm: askConfirm };
 
 export function init() {
   api.prompts.onAsk((req) => {

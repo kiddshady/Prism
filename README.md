@@ -31,7 +31,8 @@ npm run release # publica en GitHub (ver abajo)
   cambia en Ajustes) cierra su proceso y libera memoria. Al mirarla vuelve
   donde estaba: misma página, atrás y adelante, scroll y formularios. Nunca se
   duermen las fijadas, las que suenan o sonaron hace menos de 10 minutos (el
-  hueco entre dos temas), ni las que están en una llamada o presentando.
+  hueco entre dos temas), ni las que están en una llamada o presentando, ni las
+  que tienen algo escrito en un editor con formato (Chromium no lo guarda).
 - **Vista dividida**: dos pestañas lado a lado, unidas en la tira. Se arma
   desde el menú de la pestaña (con una nueva o con la actual) o con *Abrir el
   enlace al costado*. La barra de direcciones maneja la mitad activa (la del
@@ -41,6 +42,10 @@ npm run release # publica en GitHub (ver abajo)
 - **Omnibox**: dirección o búsqueda en un solo campo, autocompleta en línea los
   sitios que ya visitaste, sugiere de tu historial, tus favoritos y el buscador.
   Sin foco muestra la dirección partida — el host claro, el resto atenuado.
+  Si lo que se abre es una descarga, vuelve a la dirección de la página que se
+  ve. Los equipos de la red van por su nombre (`uck1:8080`, `router/`).
+- **Usuario y contraseña del servidor** (HTTP auth: routers, impresoras): los
+  pregunta Prism, solo para la página que se está abriendo.
 - **Comandos**: una palabra sola + Enter lleva a una dirección fija (`moodle`
   → el campus, `h` → `prism://historial`). Se editan en Ajustes → Búsqueda.
   No se combinan con una búsqueda (`yt lofi` se busca), la palabra no lleva

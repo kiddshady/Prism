@@ -820,6 +820,25 @@ app.on('before-quit', (e) => {
   Promise.race([Promise.all(pend), new Promise((r) => setTimeout(r, 1500))]).finally(() => app.quit());
 });
 
+/* Usuario y contraseña que pide el servidor mismo (HTTP auth): la página del
+   router, una impresora, un aparato viejo. Sin este manejador Chromium cancela
+   y se ve el 401 pelado. Solo se pregunta por la página que se está abriendo:
+   una imagen de otro sitio que pide contraseña es una trampa conocida, y
+   Chrome tampoco la muestra. Chromium recuerda la respuesta hasta salir. */
+app.on('login', (e, wc, details, info, callback) => {
+  const hit = wc && windows.tabOf(wc.id);
+  if (!hit || info.isProxy || !details.isRequestForNavigation) return;
+  let page = '';
+  try { page = new URL(hit.tab.navUrl).hostname; } catch { return; }
+  if (page.replace(/^\[|\]$/g, '') !== info.host.replace(/^\[|\]$/g, '')) return;
+  e.preventDefault();
+  // La abrió la persona: el teclado va al diálogo, y después vuelve a la página.
+  hit.w.focusChrome();
+  hit.w.prompts.login({ url: hit.tab.navUrl, retry: !details.firstAuthAttempt, wcId: wc.id })
+    .then((a) => { if (a) callback(a.user, a.password); else callback(); hit.w.tabs.focusPage(); })
+    .catch(() => callback());
+});
+
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => globalShortcut.unregisterAll());
 

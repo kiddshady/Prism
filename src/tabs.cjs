@@ -67,6 +67,32 @@ const SHARE_POLL = 1500;
 /** Lo que tarda en pintar una pestaña de atrás pegada para sacarle la miniatura. */
 const PEEK_WAIT = 160;
 const OPENS_ON_INPUT = new Set(['mouseDown', 'mouseUp', 'rawKeyDown', 'keyDown', 'gestureTap', 'touchEnd']);
+/** Lo que lleva toda página, en una pestaña o en una ventana que abrió otra. */
+const PAGE_PREFS = {
+  sandbox: true,
+  contextIsolation: true,
+  nodeIntegration: false,
+  /* Los preloads de la sesión corren también en los iframes (no Node: con
+     sandbox, solo el preload). El video de YouTube embebido en el aula del
+     campus vive en uno, y la ventanita tiene que encontrarlo. */
+  nodeIntegrationInSubFrames: true,
+  spellcheck: true,
+  safeDialogs: true,
+  // El visor de PDF de Chromium es un plugin: sin esto un PDF se descarga.
+  plugins: true,
+  /* La ventana no se pone en pantalla completa sola cuando la página lo pide:
+     lo decide setFullscreen, que a veces la deja adentro de la pestaña (una
+     pestaña compartida en un Meet). */
+  disableHtmlFullscreenWindowResize: true,
+};
+/* Corre en cada frame: ¿hay algo escrito en un editor con formato? Chromium
+   guarda los <input> y <textarea> al dormir, pero un contenteditable no. */
+const DRAFT_CHECK = `(() => {
+  const busy = (root) => [...root.querySelectorAll('*')].some((el) =>
+    (el.isContentEditable && !el.parentElement?.isContentEditable && el.innerText.trim() !== '')
+    || (el.shadowRoot && busy(el.shadowRoot)));
+  return busy(document);
+})()`;
 const clampRatio = (r) => Math.max(0.2, Math.min(0.8, Number(r) || 0.5));
 
 function createTabs(ctx) {
@@ -377,28 +403,11 @@ function createTabs(ctx) {
 
   /* ── Vistas ────────────────────────────────────────────────────────────── */
 
-  function ensureView(t) {
+  /** La vista de una pestaña. `adopt`: la página que ya creó Chromium para un
+      window.open, que conserva el lazo con la que la abrió. */
+  function ensureView(t, adopt = null) {
     if (t.view) return t.view;
-    const view = new WebContentsView({
-      webPreferences: {
-        session: ctx.web,
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        /* Los preloads de la sesión corren también en los iframes (no Node:
-           con sandbox, solo el preload). El video de YouTube embebido en el
-           aula del campus vive en uno, y la ventanita tiene que encontrarlo. */
-        nodeIntegrationInSubFrames: true,
-        spellcheck: true,
-        safeDialogs: true,
-        // El visor de PDF de Chromium es un plugin: sin esto un PDF se descarga.
-        plugins: true,
-        /* La ventana no se pone en pantalla completa sola cuando la página
-           lo pide: lo decide setFullscreen, que a veces la deja adentro de
-           la pestaña (una pestaña compartida en un Meet). */
-        disableHtmlFullscreenWindowResize: true,
-      },
-    });
+    const view = new WebContentsView(adopt ? { webContents: adopt } : { webPreferences: { session: ctx.web, ...PAGE_PREFS } });
     /* Oscuro hasta el primer DOM: una pestaña nueva no destella blanco
        mientras la página todavía no pintó. En dom-ready pasa a blanco, que es
        el lienzo que el estándar le da a una página sin fondo declarado — si
@@ -441,6 +450,8 @@ function createTabs(ctx) {
     // Eran de esa vista. Con `painted` puesto, la próxima se quedaba con el
     // lienzo oscuro, y una página sin fondo salía negro sobre negro.
     t.painted = false;
+    t.committed = null;
+    t.typed = false;
     t.audible = false;
     t.usesMedia = false;
     t.tabFullscreen = false;
@@ -458,7 +469,13 @@ function createTabs(ctx) {
       if (t.id !== activeId && isVisible(t.id)) activateTab(t.id, { focusPage: false });
     });
     wc.on('did-start-loading', () => { t.loading = true; touch(); });
-    wc.on('did-stop-loading', () => { t.loading = false; touch(); });
+    wc.on('did-stop-loading', () => {
+      t.loading = false;
+      setTimeout(() => settleAddress(t, wc), 0);
+      touch();
+    });
+    // Lo que se teclea en la página: puede ser un borrador (ver hasDraft).
+    wc.on('input-event', (_e, ev) => { if (ev.type === 'char' || ev.type === 'keyDown' || ev.type === 'rawKeyDown') t.typed = true; });
 
     wc.on('did-start-navigation', (d) => {
       if (!d.isMainFrame || d.isSameDocument) return;
@@ -469,10 +486,16 @@ function createTabs(ctx) {
       // La llamada (cámara, micrófono, pantalla) era de la página que se va.
       t.usesMedia = false;
       t.navPending = true;
+      t.navUrl = d.url;
     });
+
+    wc.on('did-redirect-navigation', (d) => { if (d.isMainFrame) t.navUrl = d.url; });
 
     wc.on('did-navigate', (_e, url) => {
       t.url = url;
+      t.committed = url;
+      t.failedBefore = null;
+      t.typed = false;
       /* Volver atrás desde la caché de Chromium (bfcache) restaura la página
          entera sin volver a emitir page-title-updated: el título se lee acá. */
       const title = wc.getTitle();
@@ -501,7 +524,9 @@ function createTabs(ctx) {
     });
 
     wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
-      if (!isMainFrame || url === t.url) return;
+      if (!isMainFrame) return;
+      t.committed = url;
+      if (url === t.url) return;
       t.url = url;
       library.visit(url, t.title);
       touch();
@@ -639,7 +664,8 @@ function createTabs(ctx) {
     });
 
     watchGestures(wc);
-    wc.setWindowOpenHandler(({ url, disposition }) => {
+    wc.setWindowOpenHandler((details) => {
+      const { url, disposition } = details;
       if (!activated(wc)) { blockedPopup(t, url); return { action: 'deny' }; }
       /* window.open con tamaño es un popup de verdad (el login de Google, un
          pago): necesita su `opener`, así que se abre como ventana. Todo lo
@@ -658,16 +684,14 @@ function createTabs(ctx) {
           },
         };
       }
-      const background = disposition === 'background-tab';
-      create({ url, active: !background, index: indexOf(t.id) + 1 + countOpenedBy(t.id), openerId: t.id });
-      return { action: 'deny' };
+      return openAsTab(details, () => ({ active: disposition !== 'background-tab', index: indexOf(t.id) + 1 + countOpenedBy(t.id), openerId: t.id }));
     });
 
     wc.on('did-create-window', (child) => {
       watchGestures(child.webContents);
-      child.webContents.setWindowOpenHandler(({ url }) => {
-        if (activated(child.webContents)) create({ url, active: true });
-        else blockedPopup(t, url);
+      child.webContents.setWindowOpenHandler((details) => {
+        if (activated(child.webContents)) return openAsTab(details, () => ({ active: true }));
+        blockedPopup(t, details.url);
         return { action: 'deny' };
       });
       child.webContents.on('dom-ready', () => growIfPdf(child));
@@ -683,6 +707,72 @@ function createTabs(ctx) {
       child.on('page-title-updated', (e) => { e.preventDefault(); titled(); });
       child.webContents.on('did-navigate', titled);
     });
+  }
+
+  /* Una página que abre otra en una pestaña. Se adopta la página que crea
+     Chromium en vez de cargar la dirección de cero: así viaja lo que mandó un
+     formulario (target=_blank por POST llegaba vacío, como un GET), y
+     window.open devuelve la ventana. Muchos sitios la abren vacía y le ponen
+     la dirección después; con null quedaba una pestaña en blanco. */
+  function openAsTab({ url, referrer, postBody }, where) {
+    // Las páginas propias no son de Chromium: las dibuja el cromo.
+    if (omni.internalPage(url)) { create({ url, ...where() }); return { action: 'deny' }; }
+    return {
+      action: 'allow',
+      // La pestaña no se va cuando se cierra la que la abrió.
+      outlivesOpener: true,
+      overrideBrowserWindowOptions: { webPreferences: { session: ctx.web, ...PAGE_PREFS } },
+      createWindow: ({ webContents }) => {
+        const id = create({ url: url || 'about:blank', ...where(), guest: { webContents, referrer, postBody } });
+        return get(id).view.webContents;
+      },
+    };
+  }
+
+  /** La primera carga de una pestaña que abrió otra página. */
+  function loadGuest(t, { webContents, referrer, postBody }) {
+    if (webContents) {
+      // Ya viene cargando sola. Vacía, la página puede escribirle adentro sin
+      // navegar nunca: se ve desde ya, y blanca como cualquier página sin fondo.
+      const view = ensureView(t, webContents);
+      t.loading = webContents.isLoading();
+      if (!/^https?:/i.test(t.url)) {
+        t.committed = t.url;
+        t.painted = true;
+        t.shown = true;
+        view.setBackgroundColor('#ffffff');
+      }
+      return;
+    }
+    // Sin lazo con la que la abrió (noopener): la carga Prism, con lo que mandaba.
+    t.loading = true;
+    ensureView(t).webContents.loadURL(t.url, {
+      ...(referrer?.url ? { httpReferrer: referrer } : {}),
+      ...(postBody ? { postData: postBody.data, extraHeaders: `content-type: ${postBody.contentType}${postBody.boundary ? `; boundary=${postBody.boundary}` : ''}` } : {}),
+    }).catch(() => { /* did-fail-load lo cuenta */ });
+  }
+
+  /* Una carga que terminó sin página nueva (era una descarga, un 204, o la
+     cortaron): la barra vuelve a la dirección de lo que se ve. Quedaba la del
+     archivo sobre la página de antes, y la sesión la guardaba y lo volvía a
+     bajar al abrir Prism. */
+  function settleAddress(t, wc) {
+    if (get(t.id) !== t || t.view?.webContents !== wc || wc.isDestroyed()) return;
+    if (wc.isLoadingMainFrame() || t.error || t.crashed || t.internal || t.url === t.committed) return;
+    t.navPending = false;
+    t.waking = false;
+    if (t.failedBefore) {
+      t.error = t.failedBefore;
+      t.failedBefore = null;
+      t.url = t.error.url || t.url;
+      syncAttached();
+    } else if (t.committed) t.url = t.committed;
+    /* Nunca llegó a mostrar nada. Si la cortó la persona, su dirección queda
+       para reintentar. Si no salió de una página propia, tampoco se toca: el
+       aviso de la descarga puede llegar después, y es el que la cierra. */
+    else if (t.stopped || !t.backTo) return;
+    else { toInternal(t, t.backTo); return; }
+    emit();
   }
 
   /* ── Ventanas emergentes ───────────────────────────────────────────────────
@@ -802,6 +892,11 @@ function createTabs(ctx) {
       backTo: null,
       openerId: null,
       everCommitted: false,
+      committed: null,        // la dirección de la página que se ve (settleAddress)
+      failedBefore: null,     // el error que se veía antes de la carga en curso
+      stopped: false,
+      typed: false,
+      navUrl: '',
       lastSeen: Date.now(),
       slept: null,
       waking: false,
@@ -814,7 +909,7 @@ function createTabs(ctx) {
    * con su dirección pero sin cargar: así restaurar diez pestañas no levanta
    * diez procesos de golpe — cada una carga recién cuando la mirás.
    */
-  function create({ url = '', active: activate = true, index, openerId = null, dormant = false, title = '', favicon = null, pinned = false } = {}) {
+  function create({ url = '', active: activate = true, index, openerId = null, dormant = false, title = '', favicon = null, pinned = false, guest = null } = {}) {
     if (elsewhere(omni.internalPage(url))) { ctx.openPage(omni.internalPage(url)); return null; }
     // La terminal es una sola: pedir otra lleva a la que ya está.
     const term = omni.internalPage(url) === 'terminal' && tabs.find((x) => x.internal === 'terminal');
@@ -831,6 +926,8 @@ function createTabs(ctx) {
     } else if (dormant) {
       t.title = title;
       t.favicon = favicon;
+    } else if (guest) {
+      loadGuest(t, guest);
     } else {
       load(t, t.url);
     }
@@ -847,8 +944,10 @@ function createTabs(ctx) {
     if (page) { toInternal(t, page); return; }
     if (t.internal) t.backTo = t.internal;
     t.internal = null;
+    t.failedBefore = t.view && !t.crashed ? t.error : null;
     t.error = null;
     t.crashed = false;
+    t.stopped = false;
     t.url = url;
     t.loading = true;
     ensureView(t);
@@ -1007,7 +1106,11 @@ function createTabs(ctx) {
   /** Una pestaña abierta solo para bajar un archivo no muestra nada: se cierra. */
   function closeIfDownloadOnly(wcId) {
     const t = byWc.get(wcId);
-    if (t && !t.everCommitted && !t.backTo && tabs.length > 1) setTimeout(() => close(t.id), 0);
+    if (!t || t.everCommitted || t.backTo) return;
+    setTimeout(() => {
+      if (tabs.length > 1) close(t.id);
+      else if (get(t.id) === t) toInternal(t, 'nueva');
+    }, 0);
   }
 
   /* ── Vista dividida: armar, deshacer, dar vuelta, repartir ─────────────── */
@@ -1083,6 +1186,17 @@ function createTabs(ctx) {
     return wc.isCurrentlyAudible() || wc.isDevToolsOpened() || wc.isBeingCaptured();
   }
 
+  /* Un borrador en un editor con formato (un foro, un mail, un chat) no lo
+     guarda Chromium: dormir la pestaña lo borraba. Solo se mira si la persona
+     tecleó en la página: una que ya trae texto editable no cuenta. Un frame
+     que no contesta en 1 s no la retiene. */
+  async function hasDraft(t, wc) {
+    if (!t.typed) return false;
+    const checks = wc.mainFrame.framesInSubtree.map((f) => f.executeJavaScript(DRAFT_CHECK).catch(() => false));
+    const all = Promise.all(checks.map((p) => Promise.race([p, new Promise((r) => setTimeout(() => r(false), 1000))])));
+    return (await all).includes(true);
+  }
+
   /* Chromium anota el scroll y lo escrito en los formularios en su historial
      recién al navegar, no mientras la página está quieta (medido: ni visible
      ni oculta lo anota solo). Un replaceState que no cambia nada es una
@@ -1103,8 +1217,12 @@ function createTabs(ctx) {
     if (!t?.view || t.internal || isVisible(t.id) || t.sleeping) return false;
     const view = t.view;
     t.sleeping = true;
-    await noteState(view.webContents);
-    t.sleeping = false;
+    let draft = false;
+    try {
+      draft = await hasDraft(t, view.webContents);
+      if (!draft) await noteState(view.webContents);
+    } catch { /* se cerró mientras tanto: lo ve la cuenta de abajo */ } finally { t.sleeping = false; }
+    if (draft) return false;
     /* Mientras tanto (hasta 1,5 s) la pudieron mirar, cerrar o navegar a una
        página propia, o pudo empezar a sonar o a llamar: se vuelve a mirar.
        (No canSleep entero: el replaceState de recién la deja "cargando".) */
@@ -1124,7 +1242,7 @@ function createTabs(ctx) {
     for (const t of [...tabs]) if (canSleep(t, now) && await sleep(t.id, now)) n++;
     return n;
   }
-  setInterval(() => { sweep().catch((err) => console.error('[dormir]', err.message)); }, SLEEP_CHECK);
+  const sweepTimer = setInterval(() => { sweep().catch((err) => console.error('[dormir]', err.message)); }, SLEEP_CHECK);
 
   function wake(t) {
     const h = t.slept;
@@ -1167,7 +1285,9 @@ function createTabs(ctx) {
   }
 
   function stop() {
-    active()?.view?.webContents.stop();
+    const t = active();
+    if (t) t.stopped = true;
+    t?.view?.webContents.stop();
   }
 
   /* ── Zoom ──────────────────────────────────────────────────────────────── */
@@ -1303,6 +1423,7 @@ function createTabs(ctx) {
   function contextAction(action, p = {}) {
     const t = active();
     const wc = t?.view?.webContents;
+    if (t && (action === 'paste' || action === 'paste-plain')) t.typed = true;
     switch (action) {
       case 'back': return back();
       case 'forward': return forward();
@@ -1431,6 +1552,7 @@ function createTabs(ctx) {
         una vista no muere sola con su ventana y seguiría sonando). */
     destroyAll() {
       clearTimeout(persistTimer);
+      clearInterval(sweepTimer);
       for (const t of tabs) destroyView(t);
       tabs.length = 0;
     },
