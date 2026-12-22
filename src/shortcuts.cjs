@@ -17,6 +17,8 @@
    sin parar. Y cerrar o abrir pestañas en ráfaga no lo quiere nadie. */
 const REPEATS = new Set(['tab:next', 'tab:prev', 'nav:back', 'nav:forward', 'zoom:in', 'zoom:out', 'find:next', 'find:prev']);
 
+const PLAIN_ONLY = new Set(['d', 'f', 'h', 'j', 'l', 'u', 'w']);
+
 /** El comando del input, o null si no es atajo. Una repetición de un
     interruptor devuelve 'repeat': la tecla se come (no le llega a la página)
     pero no hace nada. */
@@ -31,6 +33,10 @@ function commandOf(i) {
   const code = String(i.code || '');
   const ctrl = !!(i.control || i.meta);
   const { shift, alt } = i;
+
+  /* Con Mayús son otra combinación, y es de la página (Chrome no las usa para
+     esto): Ctrl+Mayús+L, D o F las tienen los editores y las planillas. */
+  if (ctrl && shift && !alt && PLAIN_ONLY.has(k)) return null;
 
   if (ctrl && !alt) {
     if (k === 't') return shift ? 'tab:reopen' : 'tab:new';

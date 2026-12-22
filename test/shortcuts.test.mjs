@@ -56,6 +56,8 @@ is('Escape', key('Escape', {}, 'Escape'), null);
 is('keyUp nunca', { ...key('t', { control: true }), type: 'keyUp' }, null);
 is('AltGr+2 (arroba) no es "ir a la pestaña 2"', key('@', { control: true, alt: true }, 'Digit2'), null);
 
+for (const l of 'dfhjluw') is(`Ctrl+Mayús+${l.toUpperCase()} es de la página`, key(l.toUpperCase(), { control: true, shift: true }), null);
+
 console.log('\n3b. Dejar apretado');
 const rep = (k, mods, code) => ({ ...key(k, mods, code), isAutoRepeat: true });
 is('Ctrl+Mayús+P repetido no abre y cierra la ventanita', rep('P', { control: true, shift: true }), 'repeat');

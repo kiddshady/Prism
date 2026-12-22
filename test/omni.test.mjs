@@ -46,7 +46,22 @@ isUrl('https://ejemplo.com/?q=hola mundo', 'https://ejemplo.com/?q=hola%20mundo'
 isUrl('C:\\Users\\fran\\Mis documentos\\Apuntes.pdf', 'file:///C:/Users/fran/Mis%20documentos/Apuntes.pdf');
 isUrl('C:\\Apuntes\\Farmaco #3.pdf', 'file:///C:/Apuntes/Farmaco%20%233.pdf');
 
+// Los equipos de la red por su nombre, IPv6, dominios con eñe y espacios sin https://.
+isUrl('uck1:8080', 'http://uck1:8080');
+isUrl('uck1:8731/estado', 'http://uck1:8731/estado');
+isUrl('router/', 'http://router/');
+isUrl('[::1]:3000', 'http://[::1]:3000/');
+isUrl('ñandú.com.ar', 'https://ñandú.com.ar');
+isUrl('sied.umaza.edu.ar/Guia TP 3.pdf', 'https://sied.umaza.edu.ar/Guia%20TP%203.pdf');
+
 console.log('\n2. Búsquedas');
+isSearch('km/h');
+isSearch('y/o');
+isSearch('mateo:10');
+isSearch('uck1:99999');
+isSearch('mg/ml a g/l');
+isSearch('github.com cosas');
+isSearch('qué.pasó');
 isSearch('paracetamol dosis pediatrica');
 isSearch('hola');
 isSearch('notas.txt');

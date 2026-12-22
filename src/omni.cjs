@@ -12,7 +12,7 @@
    gana la búsqueda (que siempre llega a algún lado).
    ═══════════════════════════════════════════════════════════════════════════ */
 
-const { pathToFileURL } = require('url');
+const { domainToASCII, pathToFileURL } = require('url');
 
 /** Los buscadores. `%s` es la consulta ya codificada. */
 const ENGINES = {
@@ -148,8 +148,18 @@ function classify(input, engineId = 'google', commands = []) {
     try { return { type: 'url', url: new URL(text).href }; } catch { /* no era una dirección */ }
   }
 
-  // Con espacios nunca es una dirección (salvo una ruta de Windows, abajo).
   const winPath = /^[a-z]:[\\/]/i.test(text);
+  /* Lo mismo sin el https:// adelante: "sied.umaza.edu.ar/Guía TP 3.pdf". Vale
+     si lo de antes de la barra ya es una dirección por sí solo. */
+  const head = !winPath && /\s/.test(text) && /^[^\s/?#]+(?=\/)/.exec(text)?.[0];
+  if (head) {
+    const base = classify(head, engineId);
+    if (base.type === 'url' && /^https?:/i.test(base.url)) {
+      try { return { type: 'url', url: new URL(base.url + text.slice(head.length)).href }; } catch { /* era una búsqueda */ }
+    }
+  }
+
+  // Con espacios nunca es una dirección (salvo una ruta de Windows, abajo).
   if (/\s/.test(text) && !winPath) return search();
 
   /* Ruta de Windows: C:\algo → file:///C:/algo. Con pathToFileURL y no a
@@ -166,6 +176,11 @@ function classify(input, engineId = 'google', commands = []) {
     return { type: 'url', url: text };
   }
 
+  // IPv6 va entre corchetes: "[::1]:3000".
+  if (/^\[[0-9a-f:.]+\](:\d{1,5})?([/?#].*)?$/i.test(text)) {
+    try { return { type: 'url', url: new URL(`http://${text}`).href }; } catch { return search(); }
+  }
+
   const m = HOST_PORT_PATH.exec(text);
   if (!m) return search();
   const [, host, port = '', rest = ''] = m;
@@ -176,8 +191,16 @@ function classify(input, engineId = 'google', commands = []) {
     return { type: 'url', url: `http://${lower}${port}${rest}` };
   }
 
-  if (DOMAIN.test(lower)) {
-    const tld = lower.split('.').pop();
+  /* Un equipo de la red por su nombre: "uck1:8080" o "router/". Con la barra
+     al final, como en Chrome; "km/h" y "y/o" siguen siendo búsquedas. Y el
+     puerto desde 80: "mateo:10" no es una máquina. */
+  if (/^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(lower) && (Number(port.slice(1)) >= 80 ? Number(port.slice(1)) <= 65535 : !port && rest === '/')) {
+    return { type: 'url', url: `http://${lower}${port}${rest}` };
+  }
+
+  // Con eñe o acentos (ñandú.com.ar) se mira su forma en ASCII, la del DNS.
+  const tld = lower.split('.').pop();
+  if (DOMAIN.test(lower) || (/^[a-z]{2,63}$/.test(tld) && DOMAIN.test(domainToASCII(lower)))) {
     // "notas.txt" solo, sin ruta ni puerto, es más probable un nombre de
     // archivo que un sitio. Con ruta ("algo.md/x") ya no hay duda.
     if (FILE_EXT.has(tld) && !port && !rest) return search();
