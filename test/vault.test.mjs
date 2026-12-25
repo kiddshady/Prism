@@ -298,5 +298,32 @@ ok('de Proton, el código de doble factor del login viene aparte', !!jcode && jc
 const ct = V.fromCsv('type,name,url,email,username,password,note,totp\nlogin,Steam,https://steampowered.com,,fran,x,,JBSWY3DPEHPK3PXR\n');
 ok('y del CSV, aunque traiga la clave sola', ct.items.length === 2 && ct.items[1].kind === 'totp' && ct.items[1].title === 'Steam' && ct.items[1].account === 'fran');
 
+console.log('\nCuando el disco falla');
+{
+  let falla = 0; let disco = null;
+  const x = V.createVault({ doc: { read: async () => null, write: async (d) => { if (falla > 0) { falla--; throw new Error('EBUSY'); } disco = d; } }, ...plain });
+  await x.load();
+  const enElDisco = () => JSON.parse(plain.unseal(Buffer.from(disco.blob, 'base64'))).items;
+  const tira = (p) => p.then(() => '', (e) => e.message);
+  const banco = { title: 'Banco', username: 'fran', password: 'x', urls: ['https://b.com'] };
+  falla = 1;
+  ok('un guardado que falla no queda en memoria', (await tira(x.save(banco))) === 'EBUSY' && x.size === 0);
+  const { id } = await x.save(banco);
+  ok('y reintentarlo no lo duplica', x.size === 1 && enElDisco().length === 1);
+  falla = 1;
+  ok('una edición que falla deja la contraseña que estaba', (await tira(x.save({ id, password: 'y' }))) === 'EBUSY' && x.get(id).password === 'x');
+  falla = 1;
+  ok('un borrado que falla no la saca de la lista', (await tira(x.remove(id))) === 'EBUSY' && !!x.get(id));
+  await x.remove(id);
+  falla = 1;
+  ok('si falla traerla de vuelta, se puede volver a intentar', (await tira(x.undoRemove())) === 'EBUSY' && x.size === 0 && (await x.undoRemove())?.id === id);
+  falla = 1;
+  ok('una importación que falla no suma nada', (await tira(x.importItems([{ ...banco, username: 'otro' }]))) === 'EBUSY' && x.size === 1);
+  // Varios a la vez, con uno que falla en el medio: ninguno pisa a otro.
+  falla = 1;
+  const r = await Promise.allSettled([x.save({ ...banco, username: 'a' }), x.save({ ...banco, username: 'b' }), x.markUsed(id), x.save({ ...banco, username: 'c' })]);
+  ok('de varios a la vez, el que falla no arrastra a los otros', r[0].status === 'rejected' && x.list().map((i) => i.username).sort().join() === 'b,c,fran' && enElDisco().length === 3 && !!x.get(id).lastUsedAt);
+}
+
 console.log(`\n═══ ${pass} ok · ${fail} fallas ═══`);
 process.exit(fail ? 1 : 0);

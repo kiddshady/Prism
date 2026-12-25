@@ -1014,7 +1014,9 @@ function endUndo() {
 const removeItem = local(async (it) => {
   const list = filtered();
   const i = list.findIndex((x) => x.id === it.id);
-  if (!(await api.pass.remove(it.id).catch(() => false))) return;
+  let gone = false;
+  try { gone = await api.pass.remove(it.id); } catch (err) { say(`No se pudo borrar: ${err.message}`, { icon: 'alert', ms: 7000 }); }
+  if (!gone) return;
   clearTimeout(P.undo?.timer);
   P.undo = { title: it.title, timer: setTimeout(endUndo, UNDO_MS) };
   await load();
@@ -1029,7 +1031,12 @@ const removeItem = local(async (it) => {
 });
 
 const undoRemove = local(async () => {
-  const it = await api.pass.undoRemove().catch(() => null);
+  let it = null;
+  try { it = await api.pass.undoRemove(); } catch (err) {
+    // Sigue borrada y se puede volver a intentar: «Deshacer» se queda.
+    say(`No se pudo traer de vuelta: ${err.message}`, { icon: 'alert', ms: 7000 });
+    return;
+  }
   clearTimeout(P.undo?.timer);
   P.undo = null;
   if (!it) { paintList(); paintFoot(); return; }
@@ -1051,8 +1058,13 @@ function showOffer(o) {
   const answer = (action, patch) => {
     if (answered) return;
     answered = true;
-    api.pass.answer(o.id, action, patch).catch(() => false).then((ok) => {
+    api.pass.answer(o.id, action, patch).then((ok) => {
       if (ok && action === 'save') say(o.kind === 'update' ? 'Contraseña actualizada' : 'Contraseña guardada', { icon: 'check' });
+    }, (err) => {
+      if (action !== 'save') return;
+      // Cerrarse callado parecía que la había guardado: lo dice y vuelve a preguntar.
+      say(`No se pudo guardar la contraseña: ${err.message}`, { icon: 'alert', ms: 7000 });
+      showOffer({ ...o, login: patch?.login ?? o.login });
     });
   };
   if (popoverOpen()) closePopover(true);

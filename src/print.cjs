@@ -113,32 +113,41 @@ function createPrint(ctx) {
     return wc.printToPDF(pdfOptions(clean(opts), false));
   }
 
-  function run(id, opts) {
-    const { t, wc } = tabOf(id);
-    const o = clean(opts);
-    if (!o.device) throw new Error('Elegí una impresora.');
+  /** Las opciones de print(): las mismas directo que con el diálogo de Windows. */
+  const printOptions = (o, silent) => ({
+    silent,
+    ...(o.device ? { deviceName: o.device } : {}),
+    printBackground: o.background,
+    color: o.color,
+    landscape: o.landscape,
+    scaleFactor: o.scale,
+    copies: o.copies,
+    duplexMode: o.duplex ? 'longEdge' : 'simplex',
+    pageSize: o.paper,
+    margins: { marginType: o.margins },
+    ...(o.ranges.length ? { pageRanges: o.ranges.map(([a, b]) => ({ from: a - 1, to: b - 1 })) } : {}),
+  });
+
+  /** Manda a imprimir y cuenta cómo salió. En el diálogo de Windows se puede
+      elegir otra impresora, y Electron no dice cuál: ahí no se la nombra. */
+  function send({ t, wc }, o, silent) {
     return new Promise((resolve) => {
-      wc.print({
-        silent: true,
-        deviceName: o.device,
-        printBackground: o.background,
-        color: o.color,
-        landscape: o.landscape,
-        scaleFactor: o.scale,
-        copies: o.copies,
-        duplexMode: o.duplex ? 'longEdge' : 'simplex',
-        pageSize: o.paper,
-        margins: { marginType: o.margins },
-        ...(o.ranges.length ? { pageRanges: o.ranges.map(([a, b]) => ({ from: a - 1, to: b - 1 })) } : {}),
-      }, (ok, why) => {
+      wc.print(printOptions(o, silent), (ok, why) => {
         if (ok) {
-          ctx.card?.show({ kind: 'done', title: 'Enviado a la impresora', text: `${t.title || 'La página'} · ${o.device}`, life: 5000 });
-        } else if (why !== 'cancelled') {
+          ctx.card?.show({ kind: 'done', title: 'Enviado a la impresora', text: [t.title || 'La página', silent && o.device].filter(Boolean).join(' · '), life: 5000 });
+        } else if (!/cancel/i.test(why || '')) {             // Electron dice "Print job canceled"
           ctx.card?.show({ kind: 'error', title: 'No se pudo imprimir', text: why ? `La impresora contestó: ${why}` : 'La impresora no lo aceptó.', life: 7000 });
         }
         resolve(!!ok);
       });
     });
+  }
+
+  function run(id, opts) {
+    const page = tabOf(id);
+    const o = clean(opts);
+    if (!o.device) throw new Error('Elegí una impresora.');
+    return send(page, o, true);
   }
 
   async function save(id, opts) {
@@ -176,16 +185,7 @@ function createPrint(ctx) {
 
   /** El diálogo de Windows, con lo elegido acá ya puesto. */
   function system(id, opts) {
-    const { wc } = tabOf(id);
-    const o = clean(opts);
-    wc.print({
-      silent: false,
-      ...(o.device ? { deviceName: o.device } : {}),
-      printBackground: o.background,
-      color: o.color,
-      landscape: o.landscape,
-      copies: o.copies,
-    });
+    send(tabOf(id), clean(opts), false);
   }
 
   return { printers, preview, run, save, system };

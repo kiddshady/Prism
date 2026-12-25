@@ -258,7 +258,16 @@ if (IS_TOP) {
   /* ── Los campos de login ─────────────────────────────────────────────── */
 
   // Un código de seguridad en un campo de contraseña no es una contraseña.
-  const isPw = (el) => isInput(el) && el.type === 'password' && visible(el) && !ccKind(el);
+  /* El ojo de «mostrar» vuelve texto al campo, y sigue siendo la contraseña:
+     se recuerda cuáles lo fueron. Sin esto, mostrarla parecía que el campo se
+     había ido (y se ofrecía guardar sin haber entrado), entrar con ella a la
+     vista no ofrecía nada, y podía pasar por el usuario de un primer paso. */
+  const wasPw = new WeakSet();
+  const markPw = () => { for (const el of document.querySelectorAll('input[type=password]')) wasPw.add(el); };
+  const isShownPw = (el) => el.type === 'text' && wasPw.has(el);
+  const isPw = (el) => isInput(el) && (el.type === 'password' || isShownPw(el)) && visible(el) && !ccKind(el);
+  // En la captura: antes de que el ojo de la página cambie nada.
+  for (const type of ['focusin', 'pointerdown', 'click']) document.addEventListener(type, markPw, true);
   /** Un buscador (el de Gmail dice «Buscar correo»): ni usuario ni candidato a serlo. */
   function isSearch(el) {
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
@@ -267,14 +276,14 @@ if (IS_TOP) {
     if (el.getAttribute('enterkeyhint') === 'search' || el.getAttribute('inputmode') === 'search') return true;
     return SEARCHY.test(`${el.name} ${el.id} ${el.getAttribute('aria-label') || ''} ${el.placeholder || ''}`);
   }
-  const isTexty = (el) => isInput(el) && TEXTY.has(el.type) && !el.readOnly && visible(el) && !isSearch(el);
+  const isTexty = (el) => isInput(el) && TEXTY.has(el.type) && !isShownPw(el) && !el.readOnly && visible(el) && !isSearch(el);
   function isUserish(el) {
     if (!isTexty(el)) return false;
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
     if (ac.includes('username') || ac === 'email' || el.type === 'email') return true;
     return USERISH.test(`${el.name} ${el.id} ${el.getAttribute('aria-label') || ''} ${el.placeholder || ''}`);
   }
-  const pwFields = () => [...document.querySelectorAll('input[type=password]')].filter(isPw);
+  const pwFields = () => [...document.querySelectorAll('input')].filter(isPw);
   const before = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
   /** El campo de usuario de una contraseña: el último de texto antes de ella, en su formulario. */
@@ -484,6 +493,10 @@ if (IS_TOP) {
     ipcRenderer.send('pass:page-capture', { login: p.login, password: p.password });
   }
 
+  /* Algunos sitios, para mostrarla, cambian el campo por otro: mientras la
+     contraseña siga escrita a la vista, la página no se fue a ningún lado. */
+  const stillThere = (p) => isPw(p.pw) || [...document.querySelectorAll('input')].some((el) => el.value === p.password && visible(el));
+
   /** Anota lo que hay en los campos en el momento del envío. */
   function note(target) {
     const pws = pwFields().filter((p) => p.value);
@@ -502,7 +515,7 @@ if (IS_TOP) {
     // Una SPA no navega: se nota que entró porque el campo desaparece.
     watch = setInterval(() => {
       if (!pending) { clearInterval(watch); return; }
-      if (!isPw(pending.pw)) send();
+      if (!stillThere(pending)) send();
       else if (Date.now() - t0 > 10000) { clearInterval(watch); pending = null; }
     }, 400);
   }
@@ -516,7 +529,12 @@ if (IS_TOP) {
   document.addEventListener('click', (e) => {
     if (!e.isTrusted) return;
     const b = e.target.closest?.('button, input[type=submit], input[type=image], [role=button]');
-    if (b) note(b);
+    if (!b) return;
+    note(b);
+    /* Si el clic la mostró, era el ojo y no un envío: irse de la página
+       después («olvidé mi contraseña») tampoco tiene que ofrecer guardarla. */
+    const p = pending;
+    if (p?.pw.type === 'password') setTimeout(() => { if (pending === p && p.pw.type === 'text') { clearInterval(watch); pending = null; } }, 0);
   }, true);
   addEventListener('pagehide', () => { if (pending) send(); close(); });
 }

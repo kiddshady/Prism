@@ -131,6 +131,7 @@ function inboxHTML(s) {
 }
 
 function peerState(p) {
+  if (p.stranger && !p.online) return 'ya no reconoce a este equipo: volvé a emparejarlos';
   if (p.online) return `conectado · ${plural(p.tabs.length, 'pestaña abierta', 'pestañas abiertas')}`;
   return p.lastSeen ? `desconectado · visto ${relTime(p.lastSeen)}` : 'todavía no se conectó';
 }
@@ -294,7 +295,7 @@ export function devicesPage() {
 async function forget(p) {
   const si = await confirm({
     title: `¿Olvidar ${p.name}?`,
-    sub: 'Dejan de verse y de compartir favoritos, de los dos lados. Para volver a conectarlos, hay que emparejarlos de nuevo.',
+    sub: 'Dejan de verse y de compartir favoritos, de los dos lados (si el otro está apagado, se entera cuando vuelva). Para volver a conectarlos, hay que emparejarlos de nuevo.',
     confirmLabel: 'Olvidar',
     danger: true,
   });
@@ -331,7 +332,8 @@ async function renameModal() {
 
 /** Este equipo muestra un PIN; se cierra solo cuando el otro lo manda bien. */
 async function showPinModal() {
-  const before = new Set((S.link?.peers || []).map((p) => p.id));
+  // Con la hora, no solo quiénes son: uno que ya estaba también se puede volver a emparejar.
+  const before = new Map((S.link?.peers || []).map((p) => [p.id, p.pairedAt]));
   const body = document.createElement('div');
   body.className = 'op-col pr-pinbox';
   body.innerHTML = `
@@ -372,7 +374,7 @@ async function showPinModal() {
 
   const watch = () => {
     const s = S.link;
-    const nuevo = s?.peers.find((p) => !before.has(p.id));
+    const nuevo = s?.peers.find((p) => before.get(p.id) !== p.pairedAt);
     if (nuevo) {
       say(`Emparejado con ${nuevo.name}`, { icon: 'check', ms: 6000 });
       done = true;

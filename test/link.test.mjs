@@ -239,6 +239,64 @@ ucx.link.forget(uckId);
 ok('olvidar acá', ucx.link.state().peers.length === 0);
 ok('hace que el otro también olvide', await until(() => uck.link.state().peers.length === 0));
 
+console.log('\nOlvidar con el otro apagado, y apagar a tiempo');
+{
+  const emparejar = async () => {
+    const r = await uck.link.pair('127.0.0.1', ucx.link.openPairing().pin, PA);
+    await until(() => ucx.link.state().peers[0]?.online && uck.link.state().peers[0]?.online);
+    return r;
+  };
+  await emparejar();
+  const antes = ucx.link.state().peers[0].pairedAt;
+  await sleep(700);
+  uck.link.setEnabled(false);
+  ok('al apagarse, «visto» es la hora en que se dejaron de ver', Date.now() - uck.link.state().peers[0].lastSeen < 300);
+  await until(() => !ucx.link.state().peers[0].online);
+  ucx.link.forget(uckId);
+  ok('el que está apagado todavía no se enteró', uck.link.state().peers.length === 1 && ucx.doc !== null);
+  uck.link.setEnabled(true);
+  ok('cuando vuelve, se entera', await until(() => uck.link.state().peers.length === 0, 20000));
+  await sleep(700);
+  ok('y su llave no queda guardada', ucx.doc.data.gone.length === 0, JSON.stringify(ucx.doc.data.gone));
+
+  await emparejar();
+  ok('emparejar de nuevo se nota aunque ya se conocieran', ucx.link.state().peers[0].pairedAt > antes);
+  const dos = ucx.link.state().peers[0].pairedAt;
+  await emparejar();
+  ok('también sin haberse olvidado', ucx.link.state().peers.length === 1 && ucx.link.state().peers[0].pairedAt > dos);
+
+  // Olvidado sin despedida (la versión anterior, o datos borrados): no se borra solo, se dice.
+  uck.link.setEnabled(false);
+  ucx.link.forget(uckId);
+  await until(() => ucx.doc.data.gone?.length === 1);
+  const sinMemoria = structuredClone(ucx.doc.data);
+  ucx.link.stop();
+  await sleep(400);
+  const doc = memDoc();
+  await doc.write({ ...sinMemoria, gone: [], enabled: true });
+  const otro = createLink({ doc, library: ucx.lib, port: PA, log: () => {} });
+  await otro.load();
+  uck.link.setEnabled(true);
+  ok('si el otro ya no lo conoce, lo dice', await until(() => uck.link.state().peers[0]?.stranger, 20000));
+  ok('pero no lo borra', uck.link.state().peers.length === 1);
+  await uck.link.pair('127.0.0.1', otro.openPairing().pin, PA);
+  ok('y emparejarlos lo arregla', await until(() => uck.link.state().peers[0].online && !uck.link.state().peers[0].stranger));
+
+  // Apagar justo mientras se saludan: antes terminaba de conectarse igual.
+  let colgadas = 0;
+  for (let i = 0; i < 14; i++) {
+    uck.link.setEnabled(false); otro.setEnabled(false);
+    await sleep(60);
+    uck.link.setEnabled(true); otro.setEnabled(true);
+    await sleep(298 + i);
+    otro.setEnabled(false);
+    await sleep(120);
+    if (otro.state().peers[0].online) colgadas++;
+  }
+  ok('apagado mientras se conecta, no queda conectado', colgadas === 0, String(colgadas));
+  otro.stop();
+}
+
 ucx.link.stop();
 uck.link.stop();
 console.log(`\n═══ ${pass} ok · ${fail} fallas ═══`);

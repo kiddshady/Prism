@@ -33,6 +33,11 @@
    red ajena (la facu, un bar, que usan los mismos rangos privados que la de
    casa) la laptop no le dice su nombre a nadie.
 
+   ── Olvidar ───────────────────────────────────────────────────────────────
+   Es de los dos lados. Si el otro está apagado (o dormido), se guarda su
+   llave aparte solo para despedirse: cuando marca, prueba que es él, recibe
+   el "forget" y la llave se borra. Si nunca vuelve, vence sola.
+
    ── Seguridad ──────────────────────────────────────────────────────────────
    Escucha solo en loopback y en las IP privadas (LAN y Tailscale), nunca en
    0.0.0.0 ni en una pública, y no le contesta a nadie de afuera. Todo lo que
@@ -69,6 +74,9 @@ const MAX_OUTBOX = 100;
 /** Ids de mandadas ya recibidas: una que vuelve a llegar (se perdió el acuse) no se repite. */
 const MAX_SEEN = 300;
 const MAX_ADDRS = 6;
+/** Los olvidados que todavía no se enteraron: cuántos, y hasta cuándo se los espera. */
+const MAX_GONE = 10;
+const KEEP_GONE = 180 * 24 * 60 * 60 * 1000;
 
 const CLOSE = {
   helloTimeout: 4001,
@@ -157,6 +165,8 @@ function createLink({
   const servers = new Map();       // dirección → http.Server
   const links = new Map();         // id del equipo → { ws, dialer }
   const dialing = new Set();
+  const sockets = new Set();       // todas las conexiones, también las que se están saludando
+  const strangers = new Set();     // ids que contestaron que no conocen a este equipo
   const found = new Map();         // id → { id, name, address, port, seen }
   let pairing = null;              // { pin, until, attempts, timer }
   let udp = null;
@@ -185,6 +195,10 @@ function createLink({
       inbox: Array.isArray(d.inbox) ? d.inbox.slice(-MAX_INBOX) : [],
       outbox: (Array.isArray(d.outbox) ? d.outbox : []).filter((o) => peers.some((p) => p.id === o?.to)).slice(-MAX_OUTBOX),
       seen: Array.isArray(d.seen) ? d.seen.slice(-MAX_SEEN) : [],
+      /** Olvidados acá que todavía no se enteraron: { id, key, at }. */
+      gone: (Array.isArray(d.gone) ? d.gone : [])
+        .filter((g) => g && idOk(g.id) && /^[0-9a-f]{64}$/.test(g.key) && now() - g.at < KEEP_GONE && !peers.some((p) => p.id === g.id))
+        .slice(-MAX_GONE),
     };
     if (!d.id || known.length !== peers.length) save();
     if (data.enabled) start();
@@ -196,8 +210,15 @@ function createLink({
     saveTimer = setTimeout(() => { saveTimer = null; doc.write(data).catch((err) => log('no se pudo guardar:', err.message)); }, 300);
   }
 
+  /** Los conectados se están viendo ahora: es la hora de su «visto hace…». → si había alguno. */
+  function touchOnline() {
+    let any = false;
+    for (const p of data.peers) if (online(p.id)) { p.lastSeen = now(); any = true; }
+    return any;
+  }
+
   function flushSync() {
-    if (!saveTimer || !data) return;
+    if (!data || (!touchOnline() && !saveTimer)) return;
     clearTimeout(saveTimer);
     saveTimer = null;
     try { doc.writeSync(data); } catch (err) { log('no se pudo guardar:', err.message); }
@@ -206,6 +227,12 @@ function createLink({
   /* ── Estado hacia la interfaz ──────────────────────────────────────────── */
 
   const peerOf = (id) => data?.peers.find((p) => p.id === id) || null;
+  const goneOf = (id) => data?.gone.find((g) => g.id === id) || null;
+  function forgetGone(id) {
+    if (!goneOf(id)) return;
+    data.gone = data.gone.filter((g) => g.id !== id);
+    save();
+  }
   const online = (id) => links.get(id)?.ws.readyState === WebSocket.OPEN;
 
   function state() {
@@ -224,6 +251,10 @@ function createLink({
         name: p.name,
         online: online(p.id),
         lastSeen: p.lastSeen || 0,
+        /** Cuándo se emparejó por última vez (también si ya estaba). */
+        pairedAt: p.pairedAt || 0,
+        /** El otro contestó que no conoce a este: hay que emparejarlos de nuevo. */
+        stranger: strangers.has(p.id),
         tabs: p.tabs || [],
         tabsAt: p.tabsAt || 0,
         pending: data.outbox.filter((o) => o.to === p.id).length,
@@ -269,6 +300,7 @@ function createLink({
   }
 
   function onMessage(peer, msg) {
+    if (!running) return;             // apagado: lo que llega mientras se corta no cuenta
     switch (msg.t) {
       case 'tabs':
         peer.tabs = cleanTabs(msg.list);
@@ -332,6 +364,8 @@ function createLink({
 
   /** Una conexión ya autenticada queda como LA conexión con ese equipo. */
   function adopt(ws, peer, dialer) {
+    if (!running) { ws.terminate(); return; }
+    strangers.delete(peer.id);
     const cur = links.get(peer.id);
     if (cur && cur.ws !== ws && cur.ws.readyState === WebSocket.OPEN) {
       // Dos conexiones con el mismo equipo: queda la que marcó el id menor.
@@ -360,6 +394,8 @@ function createLink({
 
   /** Lo que es igual de los dos lados de una conexión: leer mensajes JSON. */
   function onJson(ws, fn) {
+    sockets.add(ws);
+    ws.on('close', () => sockets.delete(ws));
     ws.on('message', (raw) => {
       let msg;
       if (ws.box) {
@@ -378,9 +414,11 @@ function createLink({
   function incoming(ws, from) {
     let peer = null;
     let asked = null;      // lo que se le contestó al saludo, y lo que tiene que probar
+    let leaving = false;   // se lo está despidiendo: lo que mande ya no se atiende
     const helloTimer = setTimeout(() => { if (!peer) ws.close(CLOSE.helloTimeout, 'hello timeout'); }, HELLO_MS);
     ws.on('close', () => clearTimeout(helloTimer));
     onJson(ws, (msg) => {
+      if (leaving) return;
       if (peer) { onMessage(peer, msg); return; }
       if (msg.v !== PROTOCOL) { ws.close(CLOSE.protocol, 'protocol'); return; }
 
@@ -413,7 +451,7 @@ function createLink({
 
       const denied = () => { log(`llave rechazada desde ${from}`); ws.close(CLOSE.unauthorized, 'unauthorized'); };
       if (msg.t === 'hello' && !asked) {
-        const known = idOk(msg.id) ? peerOf(msg.id) : null;
+        const known = idOk(msg.id) ? peerOf(msg.id) || goneOf(msg.id) : null;
         if (!known) { denied(); return; }
         try { asked = { peer: known, ...secret.dialAnswer(known.key, data.id, known.id, msg) }; } catch { denied(); return; }
         sendTo(ws, { t: 'proof', v: PROTOCOL, n: asked.n, e: asked.e, mac: asked.mine });
@@ -421,6 +459,16 @@ function createLink({
       }
       if (msg.t !== 'proof' || !asked?.peer) return;
       const p = asked.peer;
+      // Uno que se olvidó mientras estaba apagado: probó que es él, y se entera.
+      if (goneOf(p.id) === p && secret.same(msg.mac, asked.theirs)) {
+        clearTimeout(helloTimer);
+        leaving = true;
+        ws.box = asked.box;
+        sendTo(ws, { t: 'ready', ...me() });
+        sendTo(ws, { t: 'forget' });
+        farewell(ws, p.id);
+        return;
+      }
       // Olvidado mientras probaba: ya no es nadie.
       if (peerOf(p.id) !== p || !secret.same(msg.mac, asked.theirs)) { denied(); return; }
       clearTimeout(helloTimer);
@@ -459,7 +507,12 @@ function createLink({
       const hand = secret.dialStart(peer.key, data.id, peer.id);
       ws.on('open', () => sendTo(ws, { t: 'hello', v: PROTOCOL, id: data.id, ...hand.hello }));
       ws.on('close', (code) => {
-        if (code === CLOSE.unauthorized) log(`${peer.name} no reconoce la llave: hay que volver a emparejar`);
+        if (code === CLOSE.unauthorized && peerOf(peer.id) === peer && !strangers.has(peer.id)) {
+          log(`${peer.name} no reconoce la llave: hay que volver a emparejar`);
+          // Solo se dice, no se borra: en esa dirección puede haber contestado otro.
+          strangers.add(peer.id);
+          emit();
+        }
         finish(authed);
       });
       onJson(ws, (msg) => {
@@ -492,9 +545,11 @@ function createLink({
 
   function upsertPeer(p) {
     data.old = [];
+    data.gone = data.gone.filter((g) => g.id !== p.id);
+    strangers.delete(p.id);
     const cur = peerOf(p.id);
-    if (cur) { Object.assign(cur, p); return cur; }
-    const fresh = { addrs: [], lastSeen: 0, tabs: [], tabsAt: 0, ...p };
+    if (cur) { Object.assign(cur, p, { pairedAt: now() }); return cur; }
+    const fresh = { addrs: [], lastSeen: 0, tabs: [], tabsAt: 0, ...p, pairedAt: now() };
     data.peers.push(fresh);
     return fresh;
   }
@@ -571,17 +626,30 @@ function createLink({
     });
   }
 
-  /** Olvida un equipo. Si está conectado, le avisa para que olvide este. */
+  /** Corta después de un "forget". Si el corte lo contesta el otro (4010 de
+      vuelta), leyó todo lo de antes: ya se enteró y su llave no hace falta. */
+  function farewell(ws, id) {
+    ws.once('close', (code) => { if (code === CLOSE.forgotten) forgetGone(id); });
+    // Un respiro para que el "forget" salga antes del corte.
+    setTimeout(() => ws.close(CLOSE.forgotten, 'forgotten'), 150);
+  }
+
+  /** Olvida un equipo y le avisa para que olvide este: ahora si está
+      conectado, o cuando vuelva a marcar. */
   function drop(id, { tell = true } = {}) {
     const p = peerOf(id);
     if (!p) return false;
-    if (tell) sendPeer(id, { t: 'forget' });
+    strangers.delete(id);
+    if (tell) {
+      // También si parece conectado: una laptop que se durmió tarda en notarse.
+      data.gone = [...data.gone.filter((g) => g.id !== id), { id, key: p.key, at: now() }].slice(-MAX_GONE);
+      sendPeer(id, { t: 'forget' });
+    }
     data.peers = data.peers.filter((x) => x.id !== id);
     data.outbox = data.outbox.filter((o) => o.to !== id);
     const l = links.get(id);
     links.delete(id);
-    // Un respiro para que el "forget" salga antes del corte.
-    if (l) setTimeout(() => l.ws.close(CLOSE.forgotten, 'forgotten'), 150);
+    if (l) farewell(l.ws, id);
     save();
     emit();
     log(`olvidado ${p.name}`);
@@ -600,7 +668,7 @@ function createLink({
       if (!msg || msg.v !== PROTOCOL || msg.id === data.id || !idOk(msg.id)) return;
       if (msg.t === 'who') {
         // Ver «Encontrarse» arriba: sin PIN a la vista ni conocerlo, silencio.
-        if (!pairing && !peerOf(msg.id)) return;
+        if (!pairing && !peerOf(msg.id) && !goneOf(msg.id)) return;
         const reply = Buffer.from(JSON.stringify({ t: 'here', v: PROTOCOL, id: data.id, name: data.name, port }));
         udp.send(reply, rinfo.port, rinfo.address);
       } else if (msg.t === 'here') {
@@ -701,8 +769,13 @@ function createLink({
     clearTimeout(tabsTimer); tabsTimer = null;
     clearTimeout(bmTimer);
     library.onBookmarks = null;
-    for (const { ws } of links.values()) ws.close(CLOSE.stopped, 'stopped');
+    if (touchOnline()) save();
+    const open = new Set([...links.values()].map((l) => l.ws));
+    for (const ws of open) ws.close(CLOSE.stopped, 'stopped');
     links.clear();
+    // Las que se estaban saludando también: si no, terminaban de conectarse con esto apagado.
+    for (const ws of [...sockets]) if (!open.has(ws)) ws.terminate();
+    strangers.clear();
     for (const server of servers.values()) server.close();
     servers.clear();
     try { udp?.close(); } catch { /* nada */ }

@@ -150,30 +150,41 @@ function createPip({ store, icon = null }) {
     return b ? screen.getDisplayMatching(b) : screen.getPrimaryDisplay();
   }
 
-  const sizeFor = (width, aspect) => {
-    const wd = Math.max(MIN_W, Math.round(width));
+  /** Lo más ancha que entra en la pantalla con esta forma. */
+  const widest = (aspect, area) => Math.min(area.width - 2 * EDGE, (area.height - 2 * EDGE) * aspect);
+  const minFor = (aspect, area) => {
+    const wd = Math.floor(Math.min(MIN_W, widest(aspect, area)));
+    return { width: wd, height: Math.round(wd / aspect) };
+  };
+  /* Con el ancho pedido, hasta donde entra: un video vertical con el ancho de
+     uno apaisado quedaba más alto que la pantalla, con los botones de volver
+     y cerrar afuera. */
+  const sizeFor = (width, aspect, area) => {
+    const wd = Math.floor(Math.min(Math.max(MIN_W, Math.round(width)), widest(aspect, area)));
     return { width: wd, height: Math.round(wd / aspect) };
   };
 
-  /** Donde quedó la última vez (si esa pantalla sigue estando), o abajo a la derecha. */
+  /** Donde quedó la última vez (si esa pantalla sigue estando), o abajo a la
+      derecha. `want` es el ancho que eligió la persona, aunque no entre. */
   async function placement(w, aspect) {
     const saved = await boundsDoc.read().catch(() => null);
-    const size = sizeFor(Number(saved?.width) || DEFAULT_W, aspect);
+    const want = Number(saved?.width) || DEFAULT_W;
     if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) {
-      const r = { x: saved.x, y: saved.y, ...size };
-      const d = screen.getDisplayMatching(r);
-      const a = d.workArea;
-      if (r.x >= a.x - 8 && r.y >= a.y - 8 && r.x + r.width <= a.x + a.width + 8 && r.y + r.height <= a.y + a.height + 8) return r;
+      const a = screen.getDisplayMatching({ x: saved.x, y: saved.y, width: MIN_W, height: Math.round(MIN_W / (16 / 9)) }).workArea;
+      const r = { x: saved.x, y: saved.y, ...sizeFor(want, aspect, a) };
+      if (r.x >= a.x - 8 && r.y >= a.y - 8 && r.x + r.width <= a.x + a.width + 8 && r.y + r.height <= a.y + a.height + 8) return { bounds: r, area: a, want };
     }
     const a = displayFor(w).workArea;
-    return { x: a.x + a.width - size.width - EDGE, y: a.y + a.height - size.height - EDGE, ...size };
+    const size = sizeFor(want, aspect, a);
+    return { bounds: { x: a.x + a.width - size.width - EDGE, y: a.y + a.height - size.height - EDGE, ...size }, area: a, want };
   }
 
+  /** Si no entra entera, ganan la izquierda y arriba: ahí están los botones. */
   function keepOnScreen(win) {
     const b = win.getBounds();
     const a = screen.getDisplayMatching(b).workArea;
-    const x = Math.min(Math.max(b.x, a.x), a.x + a.width - b.width);
-    const y = Math.min(Math.max(b.y, a.y), a.y + a.height - b.height);
+    const x = Math.max(Math.min(b.x, a.x + a.width - b.width), a.x);
+    const y = Math.max(Math.min(b.y, a.y + a.height - b.height), a.y);
     if (x !== b.x || y !== b.y) win.setPosition(Math.round(x), Math.round(y));
   }
 
@@ -183,8 +194,24 @@ function createPip({ store, icon = null }) {
     saveTimer = setTimeout(() => {
       if (!cur || cur.closing || cur.win.isDestroyed()) return;
       const b = cur.win.getBounds();
-      boundsDoc.write({ x: b.x, y: b.y, width: b.width }).catch(() => {});
+      boundsDoc.write({ x: b.x, y: b.y, width: cur.want }).catch(() => {});
     }, 400);
+  }
+
+  /** Pone la ventanita en su lugar y recuerda con qué ancho quedó. */
+  function place(c, bounds, area) {
+    const min = minFor(c.aspect, area);
+    c.win.setAspectRatio(c.aspect);
+    c.win.setMinimumSize(min.width, min.height);
+    c.placed = bounds.width;
+    c.win.setBounds(bounds);
+  }
+  /* El ancho que se guarda es el que eligió la persona. El que se le puso para
+     que un video vertical entrara no cuenta: el próximo apaisado salía chico.
+     (Un par de píxeles de diferencia son el redondeo de la escala de Windows.) */
+  function resized(c) {
+    const { width } = c.win.getBounds();
+    if (Math.abs(width - c.placed) > 2) { c.want = width; c.placed = width; }
   }
 
   /** Las dos vistas llenan la ventanita. */
@@ -217,18 +244,15 @@ function createPip({ store, icon = null }) {
     try { t.view?.webContents.disableDeviceEmulation(); } catch { /* la página se fue */ }
   }
 
-  /** Otra proporción: se conserva el ancho y cambia el alto. */
+  /** Otra proporción: se conserva el ancho elegido (si entra) y cambia el alto. */
   function reshape() {
-    const win = cur.win;
-    win.setAspectRatio(cur.aspect);
-    win.setMinimumSize(MIN_W, Math.round(MIN_W / cur.aspect));
-    const b = win.getBounds();
-    const size = sizeFor(b.width, cur.aspect);
-    if (size.height !== b.height) {
-      // Crece hacia arriba si está apoyada abajo: la base queda donde estaba.
-      win.setBounds({ x: b.x, y: b.y + b.height - size.height, ...size });
-      keepOnScreen(win);
-    }
+    const b = cur.win.getBounds();
+    const a = screen.getDisplayMatching(b).workArea;
+    const size = sizeFor(cur.want, cur.aspect, a);
+    // La base queda donde estaba, y también el lado del que está más cerca.
+    const right = b.x + b.width / 2 > a.x + a.width / 2;
+    place(cur, { x: right ? b.x + b.width - size.width : b.x, y: b.y + b.height - size.height, ...size }, a);
+    keepOnScreen(cur.win);
     fit();
   }
 
@@ -307,7 +331,7 @@ function createPip({ store, icon = null }) {
        pantalla completa, y al aparecer Chromium se la saca (la ventanita
        se abría y a los 100 ms volvía sola). Las pruebas no lo veían porque
        apagan ese cálculo de Windows (main.cjs → SHOTS). */
-    const first = await placement(w, 16 / 9);
+    const { bounds: first, want } = await placement(w, 16 / 9);
     if (!t.view || t.view.webContents !== wc || !alive(frame)) return false;
     const win = new BaseWindow({
       ...first,
@@ -348,7 +372,7 @@ function createPip({ store, icon = null }) {
     // El ancho que la página tiene en su pestaña: en la ventanita lo conserva (emulate).
     const home = w.tabs.rectFor(t);
     const base = home?.width > 0 ? { width: home.width, height: home.height } : null;
-    cur = { w, t, frame, win, ui, aspect: 16 / 9, base, state: null, closing: false, ready: false };
+    cur = { w, t, frame, win, ui, aspect: 16 / 9, want, placed: first.width, base, state: null, closing: false, ready: false };
     const c = cur;
 
     /* Primero una foto de la página tapa su hoja, y abajo aparece el aviso de
@@ -381,11 +405,12 @@ function createPip({ store, icon = null }) {
     }
     setState(r);
     c.aspect = r.w && r.h ? r.w / r.h : 16 / 9;
-    win.setAspectRatio(c.aspect);
-    win.setMinimumSize(MIN_W, Math.round(MIN_W / c.aspect));
 
     // Con su forma final pero todavía transparente: la página se acomoda sin que se vea.
-    win.setBounds(await placement(w, c.aspect));
+    const spot = await placement(w, c.aspect);
+    if (cur !== c) return false;
+    c.want = spot.want;
+    place(c, spot.bounds, spot.area);
     fit();
     await uiReady;
     c.ready = true;
@@ -393,7 +418,7 @@ function createPip({ store, icon = null }) {
     await sleep(120);
     if (cur !== c) return false;
 
-    win.on('resize', () => { fit(); save(); });
+    win.on('resize', () => { resized(c); fit(); save(); });
     win.on('move', () => { if (!drag) save(); });
     // Alt+F4 sobre la ventanita es su cruz.
     win.on('close', (e) => { if (cur === c && !c.closing) { e.preventDefault(); close('close'); } });

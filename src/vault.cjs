@@ -265,22 +265,37 @@ function createVault({ doc, seal, unseal, now = () => Date.now(), onPersist = nu
     }
   }
 
-  function persist() {
-    if (broken) return Promise.reject(new Error('La bóveda no se pudo abrir: no se guarda nada para no pisarla.'));
-    const blob = seal(JSON.stringify({ items })).toString('base64');
-    chain = chain.then(() => doc.write({ v: 1, blob }), () => doc.write({ v: 1, blob }));
-    // Lo que quedó en disco es lo que se respalda (src/backup.cjs).
-    if (onPersist) chain.then(() => onPersist(), () => {});
-    return chain;
+  /* Todo cambio pasa por acá, de a uno: se hace sobre una copia, se escribe, y
+     recién con el disco al día la copia pasa a ser la bóveda. Cambiada antes de
+     escribir, un guardado que fallaba igual quedaba en memoria (reintentar lo
+     duplicaba) y un borrado que fallaba igual desaparecía de la lista.
+     `fn(next)` cambia la copia y devuelve { value, write, done }: write en
+     false es "no había nada que cambiar", y done corre con el cambio ya hecho. */
+  function change(fn) {
+    const run = chain.then(async () => {
+      const next = items.slice();
+      const { value, write = true, done } = fn(next);
+      if (!write) return value;
+      if (broken) throw new Error('La bóveda no se pudo abrir: no se guarda nada para no pisarla.');
+      await doc.write({ v: 1, blob: seal(JSON.stringify({ items: next })).toString('base64') });
+      items = next;
+      done?.();
+      // Lo que quedó en disco es lo que se respalda (src/backup.cjs).
+      try { onPersist?.(); } catch { /* el respaldo avisa por su lado */ }
+      return value;
+    });
+    chain = run.catch(() => {});
+    return run;
   }
 
   const get = (id) => items.find((it) => it.id === id) || null;
   const newId = () => `p-${crypto.randomBytes(6).toString('hex')}`;
 
   /** Crea (sin id) o edita (con id). Devuelve el elemento público. */
-  async function save(raw = {}) {
-    const prev = raw.id ? get(String(raw.id)) : null;
-    if (raw.id && !prev) throw new Error('Ese elemento ya no existe.');
+  const save = (raw = {}) => change((next) => {
+    const at = raw.id ? next.findIndex((x) => x.id === String(raw.id)) : -1;
+    if (raw.id && at < 0) throw new Error('Ese elemento ya no existe.');
+    const prev = at < 0 ? null : next[at];
     const t = now();
     // Editar no cambia la clase: una contraseña no se vuelve tarjeta.
     const kind = prev ? kindOf(prev) : kindOf(raw);
@@ -289,34 +304,29 @@ function createVault({ doc, seal, unseal, now = () => Date.now(), onPersist = nu
       it.createdAt = prev.createdAt;
       it.lastUsedAt = prev.lastUsedAt;
       it.modifiedAt = t;
-      items[items.indexOf(prev)] = it;
+      next[at] = it;
     } else {
-      items.unshift(it);
+      next.unshift(it);
     }
-    await persist();
-    return publicItem(it);
-  }
+    return { value: publicItem(it) };
+  });
 
   /* Borrar no pregunta (desde 1.12.1): a cambio, el último borrado se puede
      traer de vuelta entero, con su id, su secreto y su lugar. */
   let trash = null;
-  async function remove(id) {
-    const i = items.findIndex((it) => it.id === id);
-    if (i < 0) return false;
-    const [it] = items.splice(i, 1);
-    trash = { it, i };
-    await persist();
-    return true;
-  }
+  const remove = (id) => change((next) => {
+    const i = next.findIndex((it) => it.id === id);
+    if (i < 0) return { value: false, write: false };
+    const [it] = next.splice(i, 1);
+    return { value: true, done: () => { trash = { it, i }; } };
+  });
 
-  async function undoRemove() {
-    if (!trash || get(trash.it.id)) return null;
+  const undoRemove = () => change((next) => {
+    if (!trash || next.some((x) => x.id === trash.it.id)) return { value: null, write: false };
     const { it, i } = trash;
-    trash = null;
-    items.splice(Math.min(i, items.length), 0, it);
-    await persist();
-    return publicItem(it);
-  }
+    next.splice(Math.min(i, next.length), 0, it);
+    return { value: publicItem(it), done: () => { trash = null; } };
+  });
 
   /** Los elementos de un sitio, primero los del host exacto y los usados hace poco. */
   function findFor(url) {
@@ -344,22 +354,22 @@ function createVault({ doc, seal, unseal, now = () => Date.now(), onPersist = nu
   const cards = () => items.filter(isCard)
     .sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0) || a.title.localeCompare(b.title, 'es', { sensitivity: 'base' }));
 
-  async function markUsed(id) {
-    const it = get(id);
-    if (!it) return;
-    it.lastUsedAt = now();
-    await persist().catch(() => {});
-  }
+  const markUsed = (id) => change((next) => {
+    const i = next.findIndex((it) => it.id === id);
+    if (i < 0) return { write: false };
+    next[i] = { ...next[i], lastUsedAt: now() };
+    return {};
+  }).catch(() => {});
 
   /** Suma lo importado, salteando lo que ya está igual (mismo sitio, login y
       contraseña; en una tarjeta, el mismo número; en un código, la misma clave).
       `whole` es restaurar un respaldo: tiene que volver TODO lo que había. Dos
       que se parecen pero no son iguales (la misma cuenta con otra nota) son
       dos, y cada uno que ya está acá saltea uno solo del respaldo. */
-  async function importItems(list, { whole = false } = {}) {
-    const seen = new Set(items.map(keyOf));
+  const importItems = (list, { whole = false } = {}) => change((next) => {
+    const seen = new Set(next.map(keyOf));
     const here = new Map();       // clave → lo que hay acá y todavía no salteó a nadie
-    if (whole) for (const it of items) here.set(keyOf(it), [...(here.get(keyOf(it)) || []), contentOf(it)]);
+    if (whole) for (const it of next) here.set(keyOf(it), [...(here.get(keyOf(it)) || []), contentOf(it)]);
     const left = !whole ? list : list.filter((raw) => {
       const it = NORMALIZE[kindOf(raw)](raw, now());
       const mine = here.get(keyOf(it)) || [];
@@ -377,14 +387,13 @@ function createVault({ doc, seal, unseal, now = () => Date.now(), onPersist = nu
       // Al restaurar, el que queda acá con la misma clave es ese mismo, editado después.
       if (whole ? here.get(k)?.pop() : seen.has(k)) { repeated++; continue; }
       seen.add(k);
-      items.push(it);
+      next.push(it);
       added++;
       if (kind === 'card') cardsAdded++;
       if (kind === 'totp') codesAdded++;
     }
-    if (added) await persist();
-    return { added, repeated, cards: cardsAdded, codes: codesAdded };
-  }
+    return { value: { added, repeated, cards: cardsAdded, codes: codesAdded }, write: added > 0 };
+  });
 
   /** El código que ya tiene esta clave (para no agregar dos veces el mismo QR). */
   const codeWith = (secret) => {

@@ -325,6 +325,8 @@ function createPasswords(ctx) {
        de cambiar la contraseña), la de este host o la única del sitio. */
     const here = (list) => list.filter((it) => it.urls.some((u) => V.prettyHost(V.hostOf(u)) === V.prettyHost(host)));
     const unnamed = here(same).length ? here(same) : same;
+    // Sin usuario a la vista, si es la de alguna de las que hay, ya está: no hay nada que guardar.
+    if (!login && unnamed.some((it) => it.password === password)) return;
     const target = login ? here(mine)[0] : unnamed.length === 1 ? unnamed[0] : null;
 
     offer = { id: ++offerSeq, kind: target ? 'update' : 'save', itemId: target?.id || null, url, host: V.prettyHost(host), site, login, password };
@@ -589,7 +591,8 @@ function createPasswords(ctx) {
   chrome('pass:answer', async (id, action, patch = {}) => {
     if (!offer || offer.id !== Number(id)) return false;
     const o = offer;
-    offer = null;
+    // Guardándola, la oferta vale hasta que quedó en disco: si falla, se puede reintentar.
+    if (action !== 'save') offer = null;
     if (action === 'never') {
       await ctx.updateSettings((s) => ({ passNever: [...new Set([...(s.passNever || []), o.site])] }));
       return true;
@@ -607,6 +610,7 @@ function createPasswords(ctx) {
         note: '',
       });
     }
+    if (offer === o) offer = null;
     changed();
     return true;
   });

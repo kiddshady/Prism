@@ -811,8 +811,8 @@ let flushed = false;
 app.on('before-quit', (e) => {
   quitting = true;
   ctx.term?.kill();
-  ctx.link?.flushSync();
   ctx.link?.stop();
+  ctx.link?.flushSync();
   if (flushed) return;
   e.preventDefault();
   flushed = true;
