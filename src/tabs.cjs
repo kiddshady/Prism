@@ -487,6 +487,9 @@ function createTabs(ctx) {
       t.usesMedia = false;
       t.navPending = true;
       t.navUrl = d.url;
+      /* Una página puede pisar lo que pidió la persona con una carga suya que no
+         termina nunca: se la seguía viendo, con la dirección del banco arriba. */
+      if (d.initiator && t.committed && !t.internal && t.url !== t.committed) { t.url = t.committed; touch(); }
     });
 
     wc.on('did-redirect-navigation', (d) => { if (d.isMainFrame) t.navUrl = d.url; });
@@ -1570,4 +1573,4 @@ function createTabs(ctx) {
   };
 }
 
-module.exports = { createTabs, ZOOMS, BG, PRISM_WORLD };
+module.exports = { createTabs, ZOOMS, BG, PRISM_WORLD, PAGE_PREFS };

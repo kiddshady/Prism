@@ -229,6 +229,11 @@ contextBridge.exposeInMainWorld('prism', {
   },
 
   /** Arrancar con Windows, escondido en la bandeja. */
+  /** Apps de esta compu que muestran páginas de Prism (src/embed.cjs). */
+  apps: {
+    list: () => call('embed:list'),
+    forget: (id) => call('embed:forget', id),
+  },
   autostart: {
     state: () => call('autostart:state'),
     set: (on) => call('autostart:set', on),
@@ -304,6 +309,7 @@ contextBridge.exposeInMainWorld('prism', {
     onAsk: listen('prompt:ask'),
     onCancel: listen('prompt:cancel'),
     answer: (id, answer) => send('prompt:answer', id, answer),
+    ready: () => send('prompt:ready'),
   },
 
   /** Comandos que resuelve la interfaz (enfocar la omnibox, abrir el buscador…). */

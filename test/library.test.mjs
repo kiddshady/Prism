@@ -27,6 +27,12 @@ ok('http y https sí', recordable('https://a.com') && recordable('http://a.com')
 ok('las páginas propias no', !recordable('prism://nueva'));
 ok('about:blank no', !recordable('about:blank'));
 ok('data: no', !recordable('data:text/html,hola'));
+{
+  const lib = createLibrary({});
+  lib.visit(`https://infla.com/#${'a'.repeat(1_900_000)}`);
+  lib.visit(`https://larga.com/#${'a'.repeat(9000)}`);
+  ok('una dirección inflada no se guarda; una larga de verdad, sí', lib.visitCount === 1);
+}
 
 console.log('\n2. Visitas');
 lib.visit('https://www.youtube.com/watch?v=1', 'Video uno');

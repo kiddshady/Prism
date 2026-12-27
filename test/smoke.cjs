@@ -23,6 +23,8 @@ fs.mkdirSync(DL, { recursive: true });
 process.env.PRISM_SHOTS = '1';
 process.env.PRISM_PROFILE = path.join(TMP, 'perfil');
 process.env.PRISM_DATA = path.join(TMP, 'datos');
+// Con el canal puesto, como el Prism de todos los días: con él apagado no se vio que rompía compartir la pantalla.
+process.env.PRISM_EMBED_PIPE = `prism-embed-humo-${process.pid}`;
 process.env.PRISM_LINK_PORT = '18799';   // Tus equipos: lejos del 8731 del Prism de todos los días
 process.env.PRISM_TRAY = '1';   // la bandeja existe unos segundos, para probarla
 // Ajustes de arranque: nada de red (sin sugerencias remotas ni listas del bloqueador).

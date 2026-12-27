@@ -45,6 +45,7 @@ const windows = require('./src/windows.cjs');
 const updater = require('./src/updater.cjs');
 const { createDefaultBrowser, targetsFromArgv } = require('./src/default-browser.cjs');
 const { createAutostart, HIDDEN } = require('./src/autostart.cjs');
+const { createEmbed } = require('./src/embed.cjs');
 const { keepAlive } = require('./src/recover.cjs');
 const { createLink } = require('./src/link.cjs');
 
@@ -445,6 +446,8 @@ function createWindow(w, state) {
 
   // Si la interfaz se recarga, lo que esperaba respuesta se niega.
   win.webContents.on('did-start-loading', () => { w.prompts?.cancelAll(); w.termFocus = false; });
+  // Aparte: lo de arriba también salta con una carga suelta, y ahí la interfaz sigue pudiendo preguntar.
+  win.webContents.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) w.prompts?.loading(); });
 
   /* Cerrar la normal no cierra: Prism se va a la bandeja con sus pestañas
      vivas (la música sigue sonando, las descargas siguen bajando). Salir de
@@ -756,6 +759,12 @@ app.whenReady().then(async () => {
     onReceive: (item) => ctx.send('link:arrived', item),
   });
   ctx.link.load().catch((err) => console.error('[equipos]', err.message));
+  /* Las apps de esta compu que muestran páginas de Prism. En las pruebas, solo
+     en su propio canal: el de siempre es el del Prism de todos los días. */
+  if (!SHOTS || process.env.PRISM_EMBED_PIPE) {
+    ctx.embed = createEmbed(ctx, { doc: store.doc('apps', null), pipe: process.env.PRISM_EMBED_PIPE || undefined });
+    ctx.embed.load().catch((err) => console.error('[embed]', err.message));
+  }
   /* Lanzado por el arranque con Windows (autostart.cjs): carga escondido. */
   const hidden = !SHOTS && process.argv.includes(HIDDEN);
   createWindow(ctx, { ...(await loadWindowState()), hidden });
@@ -812,6 +821,7 @@ app.on('before-quit', (e) => {
   quitting = true;
   ctx.term?.kill();
   ctx.link?.stop();
+  ctx.embed?.stop();
   ctx.link?.flushSync();
   if (flushed) return;
   e.preventDefault();

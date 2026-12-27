@@ -25,6 +25,7 @@ const SAVE_MAX_WAIT = 5000;
 
 /* Qué NO entra al historial: las páginas propias, lo efímero y lo que no es
    una dirección que alguien quiera volver a abrir. */
+const MAX_SAVED = 32_000;       // una página puede inflar la suya hasta 2 MB, y las que quiera
 function recordable(url) {
   return /^https?:\/\//i.test(String(url || '')) || /^file:\/\//i.test(String(url || ''));
 }
@@ -152,7 +153,7 @@ function createLibrary({ historyDoc, bookmarksDoc, now = () => Date.now(), saveD
    * actualiza en vez de duplicar: el historial no es un log de eventos.
    */
   function visit(url, title = '') {
-    if (!recordable(url)) return null;
+    if (!recordable(url) || url.length > MAX_SAVED) return null;
     const t = now();
     /* Se mira el último minuto entero y no solo la última visita: con varias
        pestañas cargando a la vez, las visitas de una se intercalan con las de

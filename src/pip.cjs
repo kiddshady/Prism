@@ -291,6 +291,7 @@ function createPip({ store, icon = null }) {
   /* ── Abrir ────────────────────────────────────────────────────────────── */
 
   async function open(w, t, how = {}) {
+    if (w.guest) return null;       // se ve adentro de otra app: no hay vista que sacar
     if (opening) return opening;
     opening = doOpen(w, t, how).finally(() => { opening = null; });
     return opening;

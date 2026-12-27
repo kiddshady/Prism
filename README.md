@@ -214,6 +214,19 @@ claro con texto gris encima. Los overlays llevan una base oscura debajo de la
 hoja (`--pr-float-base` en `prism.css`): el color de la página sigue pasando,
 pero el contraste ya no depende de ella.
 
+### Páginas adentro de otra app
+
+Una app de esta compu (un juego, por ejemplo) puede mostrar páginas de Prism
+como parte de su propia escena. Prism las carga sin ventana (`src/embed.cjs`),
+con la misma sesión y el mismo bloqueador; la app dibuja la imagen, las
+pestañas y la barra, y manda el mouse y el teclado.
+
+Esas páginas tienen las sesiones iniciadas, así que no las maneja cualquier
+programa. Cada app se empareja una vez, con una pregunta en la ventana de
+Prism, y desde ahí las dos partes prueban que tienen la llave sin mandarla.
+En Ajustes se ven las emparejadas y se las puede olvidar. La app recibe la
+imagen, el título y la dirección, nunca el contenido.
+
 ### Quién sabe qué
 
 El proceso principal es la única fuente de verdad de las pestañas
@@ -262,6 +275,12 @@ el instalador le saca a `file://` el privilegio de leer otros archivos.
   los que declara la página, sin probarlos, y los de ollama.com empiezan por
   uno que da 404. El cromo avisa el que no pudo dibujar (`icon:failed`) y la
   pestaña pasa al siguiente; el favorito guardado con el roto, también.
+- **Una página puede pisar lo que escribiste.** Con un `setTimeout` en su
+  `beforeunload` arranca otra carga, Chromium descarta la tuya y sigue a la
+  vista ella, con la dirección del banco arriba. En `did-start-navigation`,
+  `initiator` dice si la pidió un marco: ahí la barra vuelve a la que se ve.
+- **Un ícono de 1 MB puede ser de 1 GB.** `content-length` es lo comprimido, y
+  `arrayBuffer()` lo abre entero antes de poder medirlo: se lee de a pedazos.
 - **Varias pestañas cargando a la vez** intercalan sus visitas: el historial
   deduplica mirando el último minuto entero, no solo la última visita.
 - **Un link de otra app es una línea de comandos.** Windows abre
@@ -406,6 +425,10 @@ src/
   ipc.cjs             Lo que el cromo puede pedir.
   store.cjs           JSON atómico (de Opal) y los ajustes.
   windows.cjs         Las ventanas (normal e incógnito): de cuál viene cada pedido.
+  embed.cjs           Páginas adentro de otra app: emparejar, pestañas y la imagen.
+  embed-input.cjs     El mouse y el teclado de esas páginas, también en los recuadros de otro sitio.
+  embed-preload.cjs   En cada una: las listas y lo que la app tiene que dibujar.
+  favicon.cjs         El ícono de una página, medido antes de abrirlo. Puro, con tests.
   recover.cjs         Si se cae el proceso del cromo, lo recarga (de Opal).
 renderer/
   index.html          El shell: tira de pestañas, barra, hoja de la página.

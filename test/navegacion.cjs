@@ -48,6 +48,7 @@ async function until(fn, ms = 6000) {
 const BIG = 'style="position:fixed;inset:0;width:100%;height:100%"';
 const PAGES = {
   '/a': '<title>Pagina A</title>A',
+  '/pisa': '<title>pisa</title>SOY LA MALA<script>addEventListener("beforeunload",()=>setTimeout(()=>{location.href="/lenta?mala"},0))</script>',
   '/form': `<title>form</title><form method="post" action="/recibe" target="_blank"><input type="hidden" name="k" value="hola ñ"><button ${BIG}>x</button></form>`,
   '/formno': `<title>formno</title><form method="post" action="/recibe" target="_blank" rel="noopener"><input type="hidden" name="k" value="dos"><button ${BIG}>x</button></form>`,
   '/vacia': `<title>vacia</title><button ${BIG} onclick="window.w=window.open('','_blank'); if (w) w.location='/a'">x</button>`,
@@ -66,6 +67,7 @@ const server = http.createServer((req, res) => {
     const html = (h, code = 200, extra = {}) => { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', ...extra }); res.end(h); };
     if (req.url === '/bajar') { res.writeHead(200, { 'Content-Disposition': 'attachment; filename=x.bin', 'Content-Type': 'application/octet-stream' }); res.end('hola'); return; }
     if (req.url === '/204') { res.writeHead(204); res.end(); return; }
+    if (req.url.startsWith('/lenta')) return;      // no contesta nunca
     if (req.url === '/recibe' || req.url === '/ref') { html(`<title>${req.method}</title>`); return; }
     if (req.url === '/trampa') { html(`<title>trampa</title><img src="http://localhost:${port}/priv">`); return; }
     if (req.url === '/priv') {
@@ -119,6 +121,14 @@ app.whenReady().then(async () => {
   ok('una respuesta vacía (204), igual', !!(await until(() => t.url === `${BASE}/a` && !t.loading)), t.url);
   T.navigate(t.id, `${BASE}/link`);
   ok('una página de verdad queda con la suya', !!(await until(() => t.title === 'link')) && t.url === `${BASE}/link`);
+  /* Una página mala pisa lo que se escribió con una carga suya que no termina:
+     se la sigue viendo, y la barra decía la dirección del banco. */
+  const mala = await abrir('/pisa');
+  T.navigate(mala.id, `http://localhost:${port}/lenta?banco`);
+  ok('(la barra muestra lo pedido)', mala.url.endsWith('/lenta?banco'));
+  await until(() => hits.some((h) => h.url === '/lenta?mala')); await sleep(300);
+  ok('si la página pisa lo que se pidió, la barra dice la que se ve', mala.url === `${BASE}/pisa` && mala.view.webContents.getURL() === `${BASE}/pisa`, mala.url);
+  mala.view.webContents.stop();
   t = byId(T.create({}));
   T.navigate(t.id, `${BASE}/bajar`);
   ok('desde una pestaña nueva, vuelve la pestaña nueva', !!(await until(() => t.internal === 'nueva')), t.url);

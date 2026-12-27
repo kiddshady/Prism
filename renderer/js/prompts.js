@@ -175,13 +175,16 @@ async function askLogin(req, signal) {
 }
 
 /* La pide la persona (salir, reiniciar): sin armado, y el foco en la salida
-   segura, porque un Enter de más no puede cortar una descarga. */
+   segura, porque un Enter de más no puede cortar una descarga. Si la trajo otro
+   programa (emparejar una app, embed.cjs) sí viene con armado: el que elige el
+   instante es él. */
 async function askConfirm(req, signal) {
   const v = await modal({
     title: req.title,
     sub: req.sub,
     width: 420,
     signal,
+    arm: req.arm || 0,
     actions: [
       { label: req.cancelLabel || 'Cancelar', value: false, autofocus: true },
       { label: req.confirmLabel || 'Confirmar', value: true, variant: 'danger-solid' },
@@ -217,4 +220,5 @@ export function init() {
     if (current?.id === id) current.ctl.abort();
     else cancelled.add(id);
   });
+  api.prompts.ready();
 }

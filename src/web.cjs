@@ -18,6 +18,7 @@
 const { session, desktopCapturer, ipcMain, webContents } = require('electron');
 const path = require('path');
 const omni = require('./omni.cjs');
+const windows = require('./windows.cjs');
 
 /* Lo que se concede sin preguntar: no expone nada de la persona. */
 const ALLOW = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock', 'keyboardLock', 'speaker-selection']);
@@ -199,9 +200,13 @@ function createWeb(ctx, { partition = 'persist:prism', private: priv = false } =
      llamó, era el viejo (que Chrome tampoco le da a un sitio) y se corta la
      página ahí, antes de que le llegue un cuadro. */
   let pickerCalls = 0;
+  /* Una página que se muestra adentro de otra app (embed.cjs) pregunta allá:
+     en la ventana de Prism, que está escondida, no la vería nadie. */
+  const guestOf = (wc) => { const w = wc && windows.tabOf(wc.id)?.w; return w?.guest ? w : null; };
   function askScreen(wc, details, callback) {
     const origin = omni.originOf(details?.requestingUrl || details?.securityOrigin || wc?.getURL?.());
     if (!origin || !wc) return callback(false);
+    if (guestOf(wc)) { guestOf(wc).prompts.pickSource(); return callback(false); }
     ctx.prompts.permission({ origin, what: 'ver tu pantalla', keys: ['display-capture'], once: true, wcId: wc.id })
       .then(({ allow }) => {
         if (!allow || wc.isDestroyed()) return callback(false);
@@ -243,7 +248,7 @@ function createWeb(ctx, { partition = 'persist:prism', private: priv = false } =
     if (prev.some((v) => v === 'denied')) return callback(false);
 
     label ??= keys.length === 2 ? ASK['camera+microphone'] : ASK[keys[0]];
-    ctx.prompts.permission({ origin, what: label, keys, wcId: wc?.id })
+    (guestOf(wc) || ctx).prompts.permission({ origin, what: label, keys, wcId: wc?.id })
       .then(async ({ allow, remember: keep }) => {
         if (keep) await remember(origin, keys, allow ? 'allow' : 'deny');
         else if (allow) grantOnce(wc, origin, keys);
@@ -317,6 +322,7 @@ function createWeb(ctx, { partition = 'persist:prism', private: priv = false } =
     pickerCalls++;   // antes de cualquier espera: askScreen lo mira en el acto
     try {
       const wc = request.frame && webContents.fromFrame(request.frame);
+      if (guestOf(wc)) return callback({});
       const [sources, tabs] = await Promise.all([
         desktopCapturer.getSources({
           types: ['screen', 'window'],

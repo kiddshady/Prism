@@ -145,15 +145,21 @@ function createPasswords(ctx) {
     return V.hostOf(frame.url) ? frame.url : null;
   }
 
+  /* Sin dónde dibujar la lista no se contesta nada. En una ventanita, o en una
+     página que se ve adentro de otra app, la lista estaba abierta igual y no se
+     veía: Flecha abajo y Enter le daban la tarjeta, con su código, a un campo
+     que decía «Buscar ciudad». */
+  const canShow = (wc) => !!windows.tabOf(wc.id)?.w.fill;
+
   ipcMain.handle('pass:page-query', (e) => {
     const url = pageUrl(e);
-    if (!url) return [];
+    if (!url || !canShow(e.sender)) return [];
     return vault.findFor(url).map((it) => ({ id: it.id, title: it.title, login: V.loginOf(it) }));
   });
 
   ipcMain.handle('pass:page-fill', (e, id) => {
     const url = pageUrl(e);
-    if (!url) return null;
+    if (!url || !canShow(e.sender)) return null;
     const it = vault.findFor(url).find((x) => x.id === String(id));
     if (!it) return null;
     vault.markUsed(it.id).then(changed);
@@ -192,7 +198,7 @@ function createPasswords(ctx) {
     const wc = e.sender;
     if (!enabled() || windows.ofSender(e) || !windows.ofSession(wc.session)) return null;
     const frame = e.senderFrame;
-    if (!frame || !securePay(frame.url) || !securePay(wc.mainFrame.url)) return null;
+    if (!frame || !canShow(wc) || !securePay(frame.url) || !securePay(wc.mainFrame.url)) return null;
     return frame;
   }
   // Un frame que ya se fue tira al tocarlo: se lo toma como "no es el mismo".

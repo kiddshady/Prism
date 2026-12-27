@@ -13,12 +13,22 @@ const { ipcMain } = require('electron');
 function createPrompts(ctx) {
   let seq = 0;
   const pending = new Map();   // id → { resolve, wcId }
+  /* La interfaz tarda en poder preguntar: lo que se pide antes espera. Se
+     mandaba igual, nadie lo oía y quedaba sin respuesta para siempre. */
+  let ready = false;
+  const waiting = [];
+  ipcMain.on('prompt:ready', (e) => {
+    if (!ctx.win || ctx.win.isDestroyed() || e.sender !== ctx.win.webContents) return;
+    ready = true;
+    waiting.splice(0).forEach((f) => f());
+  });
 
   function ask(kind, payload, fallback, wcId = null) {
     return new Promise((resolve) => {
       const id = ++seq;
       pending.set(id, { resolve, wcId, fallback });
-      ctx.send('prompt:ask', { id, kind, ...payload });
+      const send = () => { if (pending.has(id)) ctx.send('prompt:ask', { id, kind, ...payload }); };
+      if (ready) send(); else waiting.push(send);
     });
   }
 
@@ -54,16 +64,22 @@ function createPrompts(ctx) {
         La pidió la persona (Ctrl+Mayús+Q desde una página, la bandeja), así
         que el diálogo toma el teclado: sin eso, Escape y Enter seguían yendo
         a donde estaba el foco y el diálogo no los oía. Al contestar, el
-        teclado vuelve a la página si lo tenía. */
-    async confirm({ title, sub, confirmLabel, cancelLabel }) {
+        teclado vuelve a la página si lo tenía.
+        `arm`: la pidió otro programa y no la persona; los botones tardan esos
+        ms en tomar un clic. `wcId`: para retirarla con cancelAll. */
+    async confirm({ title, sub, confirmLabel, cancelLabel, arm = 0, wcId = null }) {
       const page = ctx.tabs?.active?.view?.webContents;
       const hadPage = !!page && !page.isDestroyed() && page.isFocused();
       ctx.focusChrome?.();
-      const yes = await ask('confirm', { title, sub, confirmLabel, cancelLabel }, false);
+      const yes = await ask('confirm', { title, sub, confirmLabel, cancelLabel, arm }, false, wcId);
       if (!yes && hadPage) ctx.tabs?.focusPage();
       return yes;
     },
     cancelAll,
+    /** Cuando la interfaz ya puede preguntar. */
+    ready: () => new Promise((resolve) => { if (ready) resolve(); else waiting.push(resolve); }),
+    /** La interfaz se carga de nuevo: lo que esperaba se niega, y hasta que avise no se le pregunta. */
+    loading() { ready = false; cancelAll(); },
   };
 }
 

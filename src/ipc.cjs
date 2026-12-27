@@ -432,6 +432,9 @@ function register() {
 
   /* Arrancar con Windows (autostart.cjs): lo que diga Windows, no un ajuste. */
   handle('autostart:state', (ctx) => ctx.autostart.state());
+  /* Apps de esta compu que muestran páginas de Prism (embed.cjs). */
+  handle('embed:list', (ctx) => ctx.embed?.list() || []);
+  handle('embed:forget', (ctx, id) => ctx.embed?.forget(str(id, 64)));
   handle('autostart:set', (ctx, on) => ctx.autostart.set(on === true));
 
   handle('app:relaunch', async (ctx) => {

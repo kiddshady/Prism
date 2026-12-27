@@ -980,6 +980,13 @@ function certRowHTML(c) {
       <div class="pr-opt__ctl"><button class="op-btn op-btn--ghost op-btn--sm" data-uncert="${esc(c.host)}">Olvidar</button></div></div>`;
 }
 
+function appRowHTML(a) {
+  return `<div class="pr-opt pr-opt--item">
+      <div class="pr-opt__text"><div class="pr-opt__path" style="color:var(--op-text-2)">${esc(a.name)}</div>
+        <div class="pr-opt__hint">${a.on ? 'Conectada ahora' : `Usada el ${esc(new Date(a.last || a.at || Date.now()).toLocaleDateString(locale.tag, { day: 'numeric', month: 'short', year: 'numeric' }))}`}</div></div>
+      <div class="pr-opt__ctl"><button class="op-btn op-btn--ghost op-btn--sm" data-unapp="${esc(a.id)}">Olvidar</button></div></div>`;
+}
+
 /** Una fila de comando: la palabra como se escribe y a dónde lleva. */
 function commandRowHTML(c) {
   const p = c.url.startsWith('prism://') ? c.url : c.url.replace(/^https:\/\//, '').replace(/\/$/, '');
@@ -1121,6 +1128,9 @@ function settingsPage() {
         <div class="op-reveal" id="s-certs-head"><div><div class="pr-opt pr-opt--item"><div class="pr-opt__text"><div class="pr-opt__label">Certificados de tu red</div>
           <div class="pr-opt__hint">Aparatos de tu red (el router, un NAS) cuyo certificado aceptaste. Si el certificado cambia, Prism vuelve a preguntar. Olvidarlo hace que el sitio vuelva a dar error.</div></div></div></div></div>
         <div class="pr-optlist" id="s-certs"></div>
+        <div class="op-reveal" id="s-apps-head"><div><div class="pr-opt pr-opt--item"><div class="pr-opt__text"><div class="pr-opt__label">Apps que muestran tus páginas</div>
+          <div class="pr-opt__hint">Programas de esta compu que muestran y manejan páginas de Prism adentro suyo, con tus sesiones iniciadas, y ven tus favoritos y tu historial. Olvidar una la desconecta en el acto; para volver tiene que pedirte permiso.</div></div></div></div></div>
+        <div class="pr-optlist" id="s-apps"></div>
       </section>
 
       <section class="pr-set" style="--i:8">
@@ -1197,6 +1207,8 @@ function settingsPage() {
     col.querySelector('#s-certs-head').classList.toggle('is-open', certs.length > 0);
     reconcile(col.querySelector('#s-certs'), certs.map((c) => ({ key: c.host, html: certRowHTML(c) })), { enter, height: enter });
 
+    if (first) syncApps(false);
+
     // Arrancar con Windows cambia de forma solo si cambia lo que Windows deja hacer.
     const auto = col.querySelector('.pr-auto');
     if (auto.dataset.key !== autostartKey()) {
@@ -1207,6 +1219,14 @@ function settingsPage() {
     }
     relayBackup(col.querySelector('.pr-bk'));
     relayAllUpdate();
+  }
+
+  /* Quién está emparejado lo sabe embed.cjs, no un ajuste: se pide aparte. */
+  async function syncApps(enter = true) {
+    const apps = await api.apps.list().catch(() => []);
+    if (!col.isConnected && enter) return;
+    col.querySelector('#s-apps-head').classList.toggle('is-open', apps.length > 0);
+    reconcile(col.querySelector('#s-apps'), apps.map((a) => ({ key: a.id, html: appRowHTML(a) })), { enter, height: enter });
   }
 
   const toggleSeq = {};   // clave → número del último clic en su switch
@@ -1269,6 +1289,8 @@ function settingsPage() {
     if (fg) { await api.permissions.revoke(fg.dataset.forget); S.settings = await api.settings.get(); return sync(); }
     const uc = e.target.closest('[data-uncert]');
     if (uc) { await api.certs.forget(uc.dataset.uncert); S.settings = await api.settings.get(); return sync(); }
+    const ua = e.target.closest('[data-unapp]');
+    if (ua) { await api.apps.forget(ua.dataset.unapp); return syncApps(); }
     const mk = e.target.closest('[data-dflt="make"]');
     if (mk && !mk.closest('[data-state="closing"]')) return makeDefault(mk);
     const id = e.target.closest('button')?.id;
