@@ -1638,8 +1638,11 @@ function relayUpdate(row) {
     const n = all[all.length - 1];
     if (n) roll(n, updatePct(u), (v) => { n.textContent = `${Math.round(v)} %`; }, { from: parseFloat(n.textContent) });
   }
-  row.querySelector('#s-update').disabled = updateLocked(u);
-  celda(row.querySelector('.pr-upd__btn'), updateBtnIndex(u));
+  // Por clase y no por id: la copia que se desvanece al salir de Ajustes no tiene ids, y
+  // el error dejaba sin poner al día la fila que se ve.
+  const label = row.querySelector('.pr-upd__btn');
+  label.closest('button').disabled = updateLocked(u);
+  celda(label, updateBtnIndex(u));
 }
 
 const relayAllUpdate = () => document.querySelectorAll('.pr-upd').forEach(relayUpdate);

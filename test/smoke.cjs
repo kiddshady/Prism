@@ -51,7 +51,7 @@ const ok = (n, c, x = '') => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const bail = (w, e) => { console.log(`ABORTADO ${w}`, e?.stack || e || ''); app.exit(3); };
 process.on('unhandledRejection', (e) => bail('rechazo', e));
-setTimeout(() => bail('timeout de 160s'), 160000);
+setTimeout(() => bail('timeout de 280s'), 280000);   // el corte por si se cuelga: con la compu cargada tarda más de 160
 
 /** Espera a que algo sea verdad (o se rinde y devuelve false). */
 async function until(fn, ms = 6000) {
@@ -2442,6 +2442,19 @@ app.whenReady().then(async () => {
     return { texto: t.textContent.trim(), px: Math.round(r.getBoundingClientRect().left - svg.getBoundingClientRect().right) };
   })()`);
   ok('en Ajustes, el ícono del botón de actualizar va separado del texto (8 px, como los demás)', await until(async () => { const a = await aire(); return a?.texto === 'Descargar' && a.px === 8; }, 3000), JSON.stringify(await aire()));
+  /* La copia que se desvanece al salir de Ajustes no tiene ids: un aviso que
+     llegaba justo ahí se cortaba en ella y la fila viva quedaba vieja. */
+  ok('un aviso con Ajustes desvaneciéndose igual pone al día la fila que se ve', await js(`(() => {
+    const r = document.querySelector('#s-update')?.closest('.pr-upd');
+    if (!r) return false;
+    const c = r.cloneNode(true);
+    c.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+    r.before(c);
+    window.__copia = c;
+    r.dataset.key = 'vieja';
+    return true;
+  })()`) && (ctx.send('update:state', { phase: 'available', version: '9.9.9', name: 'Prism 9.9.9', bytes: 1e8, pct: 0 }), await until(() => js(`document.querySelector('#s-update').closest('.pr-upd').dataset.key !== 'vieja'`), 3000)));
+  await js(`window.__copia?.remove()`);
   await js(`document.getElementById('btn-menu').click()`);
   ok('y ofrece descargarla arriba de todo', await until(() => js(`!!document.querySelector('.op-menu .op-menuitem')?.textContent.includes('9.9.9')`)));
   ok('con "Salir de Prism" al final', await js(`[...document.querySelectorAll('.op-menu .op-menuitem')].pop().textContent.includes('Salir de Prism')`));
