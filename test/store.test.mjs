@@ -54,6 +54,21 @@ try { await escritura; } catch (err) { sobrevivio = false; console.log('    →'
 ok('la escritura sobrevive al bloqueo', sobrevivio);
 ok('y el valor nuevo quedó', JSON.parse(fs.readFileSync(lockFile, 'utf8')).v === 99);
 
+console.log('\n2b. Lo que no se pudo leer no se pisa');
+{
+  // Una carpeta con ese nombre: leerla falla con un error que no es "no existe", como un archivo tomado.
+  const d = store.doc('tomado', null);
+  fs.mkdirSync(d.file);
+  ok('leerlo falla, no dice que está vacío', await d.read().then(() => false, () => true));
+  ok('queda anotado para avisar', store.held().includes(d.file));
+  ok('guardar no lo pisa', await d.write({ v: 'vacio' }).then(() => false, () => true));
+  ok('ni al apagar Windows', (() => { try { d.writeSync({ v: 'vacio' }); return false; } catch { return true; } })());
+  fs.rmdirSync(d.file);
+  fs.writeFileSync(d.file, '{"v":"lo de antes"}');
+  ok('cuando se suelta, se lee', (await d.read())?.v === 'lo de antes' && !store.held().includes(d.file));
+  ok('y se puede guardar', await d.write({ v: 2 }).then(() => true, () => false));
+}
+
 console.log('\n3. Un JSON corrupto no borra los datos');
 const roto = path.join(DIR, 'roto.json');
 fs.writeFileSync(roto, '{ esto no es json');

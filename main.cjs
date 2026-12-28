@@ -236,7 +236,7 @@ function command(w, name) {
   if (name === 'win:fullscreen') return w.win.setFullScreen(!w.win.isFullScreen());
   if (name === 'bookmark:toggle') {
     const t = T.active;
-    if (!t || t.internal) return null;
+    if (!t || t.internal || !/^(https?|file):/i.test(t.url)) return null;
     ctx.library.toggleBookmark({ url: t.url, title: t.title, favicon: t.favicon });
     windows.broadcast('library:changed');
     return windows.all().forEach((x) => x.tabs?.emit());
@@ -549,6 +549,8 @@ async function installUpdate() {
 function flushSync({ downloads = false } = {}) {
   ctx.library.flushAllSync();
   ctx.tabs?.writeSessionSync();
+  // Chromium baja las cookies cada 30 s: el login de recién se perdía.
+  ctx.web?.cookies.flushStore().catch(() => {});
   if (downloads) ctx.downloads?.flushSync();
 }
 
@@ -563,6 +565,21 @@ function tellAsides() {
   const text = files.length === 1
     ? `${files[0]} estaba dañado: quedó aparte en la carpeta de datos y Prism arrancó sin él`
     : `${files.join(', ')} estaban dañados: quedaron aparte en la carpeta de datos y Prism arrancó sin ellos`;
+  sayWhenShown(text);
+}
+
+/** Lo mismo con los que otro programa tenía tomados: siguen enteros, pero no se usan. */
+function tellHeld() {
+  const files = [...store.held(), ...(settingsHeld ? [store.SETTINGS_FILE] : [])].map((f) => path.basename(f));
+  if (!files.length) return;
+  sayWhenShown(files.length === 1
+    ? `Otro programa tenía tomado ${files[0]} y no se pudo leer. No se perdió nada: reiniciá Prism para recuperarlo`
+    : `Otro programa tenía tomados ${files.join(', ')} y no se pudieron leer. No se perdió nada: reiniciá Prism para recuperarlos`);
+}
+
+function sayWhenShown(text) {
+  const win = ctx.win;
+  if (!win || win.isDestroyed()) return;
   const say = () => setTimeout(() => ctx.send('status:msg', { text, icon: 'alert', tone: 'error', ms: 15000 }), 900);
   const whenShown = () => (win.isVisible() ? say() : win.once('show', say));
   if (win.webContents.isLoading()) win.webContents.once('did-finish-load', whenShown);
@@ -623,6 +640,10 @@ function openIncognito(url = '') {
 
   g.onClosed = () => {
     g.tabs.destroyAll();
+    // Las vistas propias no mueren con la ventana: quedaba un proceso por cada incógnito.
+    g.card.dispose();
+    g.fill.dispose();
+    g.prompts.dispose();
     web.dispose();
     ctx.adblock.removeSession(g.web);
     ctx.passwords.forgetSession(g.web);
@@ -712,9 +733,22 @@ chromeOn('win:set-bg', (w, hex) => {
 });
 
 /* ── Arranque ────────────────────────────────────────────────────────────── */
+let settingsHeld = false;
+/* Un link que llega mientras arranca espera su turno: antes de que haya
+   ventana se perdía, y antes de restaurar quedaba atrás de las otras. */
+let booted = false;
+const waitingBoot = [];
+
 app.whenReady().then(async () => {
   ui.serve();
-  ctx.settings = await store.loadSettings();
+  /* Tomado por otro programa, se arranca con los de fábrica y no se escribe
+     nada: guardar un cambio lee el archivo de nuevo (store.cjs). Antes Prism
+     quedaba abierto sin ventana, y volver a abrirlo no hacía nada. */
+  ctx.settings = await store.loadSettings().catch((err) => {
+    console.error('[ajustes]', err.message);
+    settingsHeld = true;
+    return structuredClone(store.DEFAULT_SETTINGS);
+  });
 
   const { session, userAgent } = createWeb(Object.assign(ctx, { prompts: createPrompts(ctx) }));
   ctx.web = session;
@@ -792,6 +826,9 @@ app.whenReady().then(async () => {
   }
   for (const url of fromArgv) ctx.tabs.create({ url });
   if (!restored && !fromArgv.length) ctx.tabs.create({});
+  booted = true;
+  waitingBoot.splice(0).forEach((f) => f());
+  tellHeld();
 
   /* Prism se anota como navegador de Windows (default-browser.cjs): así
      aparece en Aplicaciones predeterminadas y en "Abrir con", y si la
@@ -805,7 +842,8 @@ app.whenReady().then(async () => {
   }
 });
 
-app.on('second-instance', (_e, argv, cwd) => {
+app.on('second-instance', function again(_e, argv, cwd) {
+  if (!booted) { waitingBoot.push(() => again(_e, argv, cwd)); return; }
   if (!ctx.win) return;
   // Abrir Prism otra vez (o un link con Prism) lo trae de la bandeja.
   showMain();
@@ -847,6 +885,23 @@ app.on('login', (e, wc, details, info, callback) => {
   hit.w.prompts.login({ url: hit.tab.navUrl, retry: !details.firstAuthAttempt, wcId: wc.id })
     .then((a) => { if (a) callback(a.user, a.password); else callback(); hit.w.tabs.focusPage(); })
     .catch(() => callback());
+});
+
+/* Un sitio que pide un certificado personal de Windows (firma digital,
+   trabajo). Sin este manejador Electron le manda el primero que encuentra,
+   sin decir nada: es tu nombre. Se pregunta; un no sigue sin certificado. */
+app.on('select-client-certificate', (e, wc, url, list, callback) => {
+  e.preventDefault();
+  const w = windows.tabOf(wc.id)?.w || ctx;
+  const cert = list[0];
+  let host = url;
+  try { host = new URL(url.includes('://') ? url : `https://${url}`).host; } catch { /* como vino */ }
+  if (!cert || !w.prompts) { callback(); return; }
+  w.prompts.confirm({
+    title: `${host} pide un certificado tuyo`,
+    sub: `Es «${cert.subjectName}», de los certificados personales de Windows. Le dice al sitio quién sos.`,
+    confirmLabel: 'Mandarlo', cancelLabel: 'No mandarlo', arm: 600, wcId: wc.id,
+  }).then((yes) => (yes ? callback(cert) : callback()), () => callback());
 });
 
 app.on('window-all-closed', () => app.quit());

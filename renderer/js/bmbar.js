@@ -86,8 +86,8 @@ function setIcon(el, favicon) {
     node.alt = '';
     node.referrerPolicy = 'no-referrer';
     node.draggable = false;
-    // Un favicon que no carga vuelve al globo y queda anotado: no se reintenta.
-    node.addEventListener('error', () => { brokenIcons.add(want); put(svgNode('globe')); api.iconFailed(want); }, { once: true });
+    // Un favicon que no carga vuelve al globo y queda anotado: no se reintenta. Sin red fallan todos y no quiere decir nada.
+    node.addEventListener('error', () => { if (navigator.onLine) brokenIcons.add(want); put(svgNode('globe')); api.iconFailed(want); }, { once: true });
     /* Con un ícono ya puesto, el nuevo entra cuando cargó. Puesto antes, uno
        que fallaba mientras el viejo se apagaba dejaba el favorito sin ícono. */
     if (el.querySelector(':scope > img, :scope > .op-icon')) node.addEventListener('load', () => put(node), { once: true });

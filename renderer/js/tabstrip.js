@@ -148,7 +148,7 @@ function paintFavicon(slot, url, key) {
     if (slot.dataset.key !== key) return;
     swap(slot, `<img alt="" draggable="false" referrerpolicy="no-referrer" src="${esc(url)}">`);
   }, () => {
-    badFavicons.add(url);
+    if (navigator.onLine) badFavicons.add(url);   // sin red fallan todos
     api.iconFailed(url);   // si la página declara otro, llega en la próxima foto
     if (slot.dataset.key !== key) return;
     slot.dataset.key = 'globe';

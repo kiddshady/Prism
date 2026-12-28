@@ -306,13 +306,27 @@ async function saveSettings(patch) {
 
 /* ── Documento suelto ────────────────────────────────────────────────────────
    Para lo que es uno solo: un borrador, un caché, el último estado de la UI. */
+/** Los que no se pudieron leer porque otro programa los tiene tomados. */
+const held = new Set();
+
 function doc(name, fallback = null) {
   const file = path.join(ROOT, `${assertId(name)}.json`);
+  /* Lo que no se pudo leer no se pisa. Quien lee suele seguir con "no había
+     nada", y su primer guardado borraba lo que sí había: un antivirus con
+     session.json tomado al arrancar se llevaba todas las pestañas. Leerlo
+     bien más tarde lo suelta. */
+  const free = () => { if (held.has(file)) throw new Error(`${path.basename(file)} estaba tomado por otro programa y no se leyó: no se pisa`); };
   return {
     file,
-    read: () => readJSON(file, fallback),
-    write: (data) => writeJSON(file, data),
-    writeSync: (data) => writeJSONSync(file, data),
+    async read() {
+      try {
+        const data = await readJSON(file, fallback);
+        held.delete(file);
+        return data;
+      } catch (err) { held.add(file); throw err; }
+    },
+    async write(data) { free(); return writeJSON(file, data); },
+    writeSync(data) { free(); writeJSONSync(file, data); },
     remove: () => removeFile(file),
     /** Adónde se apartó si en esta corrida se lo encontró ilegible, o null. */
     get aside() { return asides.findLast((a) => a.file === file)?.dead || null; },
@@ -369,6 +383,8 @@ module.exports = {
   ensureDirs, readJSON, writeJSON, writeJSONSync, assertId,
   /** Lo que se apartó por ilegible en esta corrida, para avisarlo. */
   asides: () => asides.slice(),
+  /** Lo que sigue sin leerse porque está tomado. */
+  held: () => [...held],
   loadSettings, saveSettings,
   doc, collection,
 };

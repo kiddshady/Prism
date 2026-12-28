@@ -395,6 +395,8 @@ function register() {
     if (what.history) { ctx.library.clearHistory(Number(what.since) || 0, Number(what.until) || 0); done.push('historial'); changed(); }
     if (what.cookies) {
       await ctx.web.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage', 'filesystem', 'websql', 'shadercache'] });
+      // El usuario y contraseña de un router (HTTP auth) también es estar adentro.
+      await ctx.web.clearAuthCache();
       done.push('cookies y datos de sitios');
     }
     if (what.cache) { await ctx.web.clearCache(); await ctx.web.clearCodeCaches({}).catch(() => {}); done.push('caché'); }

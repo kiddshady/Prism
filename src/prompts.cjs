@@ -17,11 +17,12 @@ function createPrompts(ctx) {
      mandaba igual, nadie lo oía y quedaba sin respuesta para siempre. */
   let ready = false;
   const waiting = [];
-  ipcMain.on('prompt:ready', (e) => {
+  const onReady = (e) => {
     if (!ctx.win || ctx.win.isDestroyed() || e.sender !== ctx.win.webContents) return;
     ready = true;
     waiting.splice(0).forEach((f) => f());
-  });
+  };
+  ipcMain.on('prompt:ready', onReady);
 
   function ask(kind, payload, fallback, wcId = null) {
     return new Promise((resolve) => {
@@ -35,13 +36,14 @@ function createPrompts(ctx) {
   /* Solo contesta la ventana de esta pregunta (cada ventana tiene su fila).
      Si una página pudiera mandar esto, un renderer comprometido se concedería
      la cámara a sí mismo. */
-  ipcMain.on('prompt:answer', (e, id, answer) => {
+  const onAnswer = (e, id, answer) => {
     if (!ctx.win || ctx.win.isDestroyed() || e.sender !== ctx.win.webContents) return;
     const p = pending.get(Number(id));
     if (!p) return;
     pending.delete(Number(id));
     p.resolve(answer ?? p.fallback);
-  });
+  };
+  ipcMain.on('prompt:answer', onAnswer);
 
   /** Todo lo que estaba esperando se contesta con su default (negar). */
   function cancelAll(wcId = null) {
@@ -76,6 +78,8 @@ function createPrompts(ctx) {
       return yes;
     },
     cancelAll,
+    /** La ventana se cerró: lo que esperaba se niega y deja de escuchar. */
+    dispose() { cancelAll(); ipcMain.off('prompt:ready', onReady); ipcMain.off('prompt:answer', onAnswer); },
     /** Cuando la interfaz ya puede preguntar. */
     ready: () => new Promise((resolve) => { if (ready) resolve(); else waiting.push(resolve); }),
     /** La interfaz se carga de nuevo: lo que esperaba se niega, y hasta que avise no se le pregunta. */

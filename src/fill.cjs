@@ -217,6 +217,11 @@ function createFill(ctx) {
     show,
     place,
     hide: () => hide(),
+    /** La ventana se cerró: la vista se va con ella (y sale sola de `views`). */
+    dispose() {
+      clearTimeout(hideTimer); clearTimeout(blurTimer); clearTimeout(pressTimer);
+      if (view && !view.webContents.isDestroyed()) view.webContents.close();
+    },
     get shown() { return shown; },
     /** La vista de la lista (para las pruebas: clickear una fila como una persona). */
     get webContents() { return view?.webContents || null; },

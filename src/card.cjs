@@ -58,23 +58,26 @@ function createCard(ctx) {
   }
 
   const from = (e) => view && e.sender === view.webContents;
-  ipcMain.on('card:size', (e, h) => {
+  const onSize = (e, h) => {
     if (!from(e)) return;
     height = Math.max(40, Math.min(400, Math.round(Number(h) || 0)));
     place();
-  });
-  ipcMain.on('card:act', (e, name) => {
+  };
+  const onAct = (e, name) => {
     if (!from(e)) return;
     const fn = actions[String(name)];
     // El clic le dio el teclado a la tarjeta: vuelve a la página.
     ctx.tabs?.focusPage();
     fn?.();
-  });
-  ipcMain.on('card:gone', (e) => {
+  };
+  const onGone = (e) => {
     if (!from(e)) return;
     shown = false;
     place();
-  });
+  };
+  ipcMain.on('card:size', onSize);
+  ipcMain.on('card:act', onAct);
+  ipcMain.on('card:gone', onGone);
 
   /** Abajo a la derecha de la página (de las dos mitades, si hay un par). */
   function place() {
@@ -117,7 +120,16 @@ function createCard(ctx) {
     if (shown && view) view.webContents.send('card:hide');
   }
 
-  return { show, hide, place, get shown() { return shown; } };
+  /** La ventana se cerró: la vista y sus escuchas se van con ella. */
+  function dispose() {
+    ipcMain.off('card:size', onSize);
+    ipcMain.off('card:act', onAct);
+    ipcMain.off('card:gone', onGone);
+    if (view && !view.webContents.isDestroyed()) view.webContents.close();
+    view = null;
+  }
+
+  return { show, hide, place, dispose, get shown() { return shown; } };
 }
 
 module.exports = { createCard };

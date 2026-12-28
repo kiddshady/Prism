@@ -499,6 +499,8 @@ function createLibrary({ historyDoc, bookmarksDoc, now = () => Date.now(), saveD
     const ids = new Map(bookmarks.map((b) => [b.url, b.id]));
     // Un ícono guardado como data: no viaja (bmsync.cjs): acá se conserva.
     const icons = new Map(bookmarks.map((b) => [b.url, b.favicon]));
+    const travels = new Set(mine.items.map((x) => x.url));
+    const stay = bookmarks.filter((b) => !travels.has(b.url));
     let n = 0;
     const stamp = now().toString(36);
     bookmarks = next.items.map((x) => ({
@@ -509,6 +511,9 @@ function createLibrary({ historyDoc, bookmarksDoc, now = () => Date.now(), saveD
       createdAt: x.createdAt,
       at: x.at,
     }));
+    /* Lo que no viaja (clean() lo deja afuera: una dirección larguísima, un
+       esquema que el otro no abre) es solo de acá, y se queda. */
+    bookmarks.push(...stay);
     gone = next.gone;
     orderAt = next.orderAt;
     schedule('bookmarks');

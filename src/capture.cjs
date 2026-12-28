@@ -221,14 +221,16 @@ function createCapture(ctx) {
       const png = image.toPNG();
       await fsp.writeFile(file, png);
 
-      const copied = width * height <= MAX_CLIPBOARD_PX;
+      let copied = width * height <= MAX_CLIPBOARD_PX;
+      const long = !copied;
       // Desde Electron 44 el portapapeles es el de la web: la imagen va como un PNG.
-      if (copied) await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]);
+      // Si otro programa lo tiene tomado, la captura igual quedó guardada: se dice eso y no que falló.
+      if (copied) await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]).catch((err) => { copied = false; console.error('[capture] sin copiar:', err.message); });
       const where = folderLabel(folder);
       ctx.card.show({
         kind: 'done',
         title: full ? 'Página entera capturada' : 'Captura lista',
-        text: `${copied ? `Copiada y guardada en ${where}` : `Guardada en ${where} (muy larga para copiarla)`}${cut ? ' · hasta donde se pudo' : ''}`,
+        text: `${copied ? `Copiada y guardada en ${where}` : `Guardada en ${where} (${long ? 'muy larga para copiarla' : 'no se pudo copiar'})`}${cut ? ' · hasta donde se pudo' : ''}`,
         thumb: thumbOf(image),
         buttons: [
           { id: 'open', label: 'Abrir', icon: 'image' },

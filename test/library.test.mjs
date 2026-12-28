@@ -242,5 +242,15 @@ console.log('\n12. Íconos que no cargan');
   ok('si fallan todos, queda el primero', l.pickIcon(`${O}/`, icons) === icons[0]);
 }
 
+{
+  const l = createLibrary({ historyDoc: memDoc(), bookmarksDoc: memDoc() });
+  await l.load();
+  const larga = `https://larga.com/?x=${'a'.repeat(5000)}`;
+  l.addBookmark({ url: larga, title: 'Larga' });
+  l.addBookmark({ url: 'https://corta.com/', title: 'Corta' });
+  ok('(llega un cambio del otro equipo)', l.mergeSync({ items: [{ url: 'https://otra.com/', title: 'Otra', createdAt: 5, at: 5 }], gone: {}, orderAt: 0 }));
+  ok('un favorito que no viaja no se pierde al mezclar', ['https://corta.com/', 'https://otra.com/', larga].every((u) => l.isBookmarked(u)));
+}
+
 console.log(`\n═══ ${pass} ok · ${fail} fallas ═══`);
 process.exit(fail ? 1 : 0);
