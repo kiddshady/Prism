@@ -1,13 +1,12 @@
 'use strict';
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   PRISM — la lista de contraseñas y tarjetas
-   Al enfocar un campo de login o de tarjeta, la lista para completarlo. Antes
+   PRISM — la lista de contraseñas
+   Al enfocar un campo de login, la lista para completarlo. Antes
    vivía en el DOM de la página, en un shadow root cerrado: la página no leía
    las filas, pero podía volver invisible la lista o taparla, y hacerte elegir
-   una tarjeta con un click que creías dar en otra cosa (y en un sitio
-   cualquiera, no solo en el de la tarjeta). Desde adentro de la página eso no
-   se puede evitar del todo.
+   una cuenta con un click que creías dar en otra cosa. Desde adentro de la
+   página eso no se puede evitar del todo.
 
    Ahora la dibuja Prism, como Chrome: una vista propia, transparente,
    apoyada ENCIMA de la página (la misma receta que la tarjeta de la esquina,
@@ -63,9 +62,7 @@ const str = (v, n = 200) => String(v ?? '').slice(0, n);
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const rectOf = (r) => ({ x: num(r?.x), y: num(r?.y), w: Math.max(0, num(r?.w)), h: Math.max(0, num(r?.h)) });
 /** Solo lo que se muestra: título y la línea de abajo. El id viaja aparte y lo vuelve a chequear passwords.cjs. */
-const itemsOf = (list, kind) => (Array.isArray(list) ? list.slice(0, MAX_ITEMS) : []).map((it) => (kind === 'card'
-  ? { title: str(it?.title), brand: str(it?.brand, 40), last4: str(it?.last4, 4), expiry: str(it?.expiry, 10) }
-  : { title: str(it?.title), login: str(it?.login) }));
+const itemsOf = (list) => (Array.isArray(list) ? list.slice(0, MAX_ITEMS) : []).map((it) => ({ title: str(it?.title), login: str(it?.login) }));
 
 function listen() {
   if (channels) return;
@@ -88,7 +85,7 @@ function createFill(ctx) {
   listen();
   let view = null;
   let ready = null;
-  /** La lista pedida: { wc, tab, seq, kind, rect, width, count }. */
+  /** La lista pedida: { wc, tab, seq, rect, width, count }. */
   let owner = null;
   let shown = false;
   let height = 0;
@@ -131,15 +128,13 @@ function createFill(ctx) {
   const send = (ch, payload) => { if (view && !view.webContents.isDestroyed()) view.webContents.send(ch, payload); };
 
   async function show(wc, tab, d) {
-    const kind = d.kind === 'card' ? 'card' : 'login';
-    const items = itemsOf(d.items, kind);
+    const items = itemsOf(d.items);
     if (!items.length) return;
     const rect = rectOf(d.rect);
     const z = wc.getZoomFactor() || 1;
-    // Una tarjeta dice más (marca, últimos cuatro, vencimiento), y su campo suele ser angosto.
-    const width = Math.round(Math.min(380, Math.max(kind === 'card' ? 300 : 240, rect.w * z)));
+    const width = Math.round(Math.min(380, Math.max(240, rect.w * z)));
     clearTimeout(blurTimer); clearTimeout(pressTimer); pressing = false;
-    owner = { wc, tab, seq: num(d.seq), kind, rect, width, count: items.length };
+    owner = { wc, tab, seq: num(d.seq), rect, width, count: items.length };
     if (!watched.has(wc)) {
       watched.add(wc);
       // La pestaña que se va (o navega) se lleva su lista.
@@ -150,7 +145,7 @@ function createFill(ctx) {
     const still = () => owner?.wc === wc && owner.seq === num(d.seq);
     if (!still()) return;
     // El alto vuelve por fill:size; recién ahí se ubica y aparece.
-    const render = () => { relaying = false; if (still()) send('fill:render', { kind, items, width }); };
+    const render = () => { relaying = false; if (still()) send('fill:render', { items, width }); };
     /* Ya estaba a la vista (del usuario a la contraseña del mismo formulario):
        no salta de un campo al otro. Se va, y entra en su lugar nuevo cuando
        la vieja ya casi no se ve. Mientras tanto nadie la reubica. */
@@ -264,8 +259,6 @@ function createFill(ctx) {
       if (!o || o.wc.isDestroyed() || n < 0 || n >= o.count) return;
       clearTimeout(pressTimer);
       pressing = false;
-      // El click fue en la lista de Prism: es la persona eligiendo, en esa pestaña.
-      ctx.passwords?.markGesture?.(o.wc);
       o.wc.focus();
       try { o.wc.mainFrame.send('fill:choose', { seq: o.seq, i: n }); } catch { hide(); }
     },

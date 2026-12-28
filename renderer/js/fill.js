@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   PRISM — la lista de contraseñas y tarjetas, por dentro (ver src/fill.cjs)
+   PRISM — la lista de contraseñas, por dentro (ver src/fill.cjs)
    Muestra lo que le mandan, avisa su alto, y dice sobre qué fila está el
    mouse y cuál se eligió. Las flechas las maneja el campo de la página (el
    foco está ahí): acá solo se pinta cuál es la elegida.
@@ -13,15 +13,11 @@ let active = -1;
 let current = '';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
-function rowHTML(it, i, kind) {
-  const sub = kind === 'card'
-    ? cap([it.brand, it.last4 && `termina en ${it.last4}`, it.expiry && `vence ${it.expiry}`].filter(Boolean).join(' · '))
-    : it.login || 'Sin usuario';
+function rowHTML(it, i) {
   return `<div class="pr-fill__row" role="option" data-i="${i}">
-      <span class="pr-fill__tile">${Icons.svg(kind === 'card' ? 'card' : 'passKey')}</span>
-      <span class="pr-fill__text"><span class="pr-fill__title">${esc(it.title)}</span><span class="pr-fill__sub">${esc(sub)}</span></span>
+      <span class="pr-fill__tile">${Icons.svg('passKey')}</span>
+      <span class="pr-fill__text"><span class="pr-fill__title">${esc(it.title)}</span><span class="pr-fill__sub">${esc(it.login || 'Sin usuario')}</span></span>
     </div>`;
 }
 
@@ -31,17 +27,17 @@ function setActive(i) {
   box.querySelector('.pr-fill__row.is-active')?.scrollIntoView({ block: 'nearest' });
 }
 
-window.fill.onRender(({ kind, items, width }) => {
+window.fill.onRender(({ items, width }) => {
   box.style.width = `${width}px`;
   /* Pasar del usuario a la contraseña del mismo formulario pide la misma
      lista: si no cambió, se queda como está (rehecha, la fila elegida se
      perdía y todo volvía a entrar). */
-  const key = JSON.stringify([kind, items]);
+  const key = JSON.stringify(items);
   if (key !== current) {
     current = key;
     active = -1;
-    box.innerHTML = `<div class="pr-fill__rows">${items.map((it, i) => rowHTML(it, i, kind)).join('')}</div>
-      <div class="pr-fill__foot">${kind === 'card' ? 'Tarjetas de Prism' : 'Contraseñas de Prism'}</div>`;
+    box.innerHTML = `<div class="pr-fill__rows">${items.map((it, i) => rowHTML(it, i)).join('')}</div>
+      <div class="pr-fill__foot">Contraseñas de Prism</div>`;
   } else setActive(-1);
   window.fill.size(box.offsetHeight);
 });

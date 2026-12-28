@@ -1,6 +1,6 @@
 'use strict';
 
-/* PRISM — preload de la lista de contraseñas y tarjetas (fill.cjs). Lo único
+/* PRISM — preload de la lista de contraseñas (fill.cjs). Lo único
    que puede hacer: recibir qué mostrar, avisar su alto, y decir sobre qué
    fila está el mouse y cuál se eligió. */
 

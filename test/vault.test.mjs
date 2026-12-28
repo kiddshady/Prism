@@ -201,7 +201,7 @@ ok('lo público no lleva número, código ni PIN', tc.kind === 'card' && !('numb
 ok('ni la lista', vc.list().every((it) => !('number' in it) && !('cvv' in it) && !('password' in it)));
 ok('el número se guarda sin espacios', vc.get(tc.id).number === '4242424242424242' && vc.get(tc.id).expiry === '2029-08');
 ok('una tarjeta no se ofrece como contraseña', vc.findFor('https://accounts.google.com/').length === 1);
-ok('cards() trae solo las tarjetas', vc.cards().length === 1 && vc.cards()[0].id === tc.id);
+ok('ni en el sitio que se llame como ella', vc.findFor('https://visa.com/').length === 0);
 await vc.save({ id: tc.id, note: 'la de débito' });
 ok('editar sin mandar lo secreto lo conserva', vc.get(tc.id).number === '4242424242424242' && vc.get(tc.id).cvv === '123' && vc.get(tc.id).note === 'la de débito');
 await vc.save({ id: tc.id, kind: 'login', password: 'x' });
@@ -221,7 +221,7 @@ ok('con titular, número, código, vencimiento y PIN', jcard.holder === 'FRANCIS
 const ri1 = await vc.importItems(jc.items);
 const ri2 = await vc.importItems(jc.items);
 ok('importar cuenta las tarjetas aparte', ri1.added === 2 && ri1.cards === 1, JSON.stringify(ri1));
-ok('y la misma tarjeta no entra dos veces', ri2.added === 0 && ri2.repeated === 2 && vc.cards().length === 2);
+ok('y la misma tarjeta no entra dos veces', ri2.added === 0 && ri2.repeated === 2 && vc.list().filter(V.isCard).length === 2);
 
 console.log('\n8. Códigos de doble factor');
 const T = require('../src/totp.cjs');

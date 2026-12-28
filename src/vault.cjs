@@ -350,10 +350,6 @@ function createVault({ doc, seal, unseal, now = () => Date.now(), onPersist = nu
       .map((x) => x.it);
   }
 
-  /** Las tarjetas, primero las usadas hace poco. */
-  const cards = () => items.filter(isCard)
-    .sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0) || a.title.localeCompare(b.title, 'es', { sensitivity: 'base' }));
-
   const markUsed = (id) => change((next) => {
     const i = next.findIndex((it) => it.id === id);
     if (i < 0) return { write: false };
@@ -422,7 +418,6 @@ function createVault({ doc, seal, unseal, now = () => Date.now(), onPersist = nu
     remove,
     undoRemove,
     findFor,
-    cards,
     markUsed,
     importItems,
     codeWith,

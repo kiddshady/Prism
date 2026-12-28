@@ -302,7 +302,7 @@ function welcomeHTML() {
       <div class="pr-pass__hero">${Icons.svg(card ? 'card' : 'passKey')}</div>
       <div class="pr-pass__welcometitle">${card ? 'Tus tarjetas, adentro de Prism' : 'Tus contraseñas, adentro de Prism'}</div>
       <div class="pr-pass__welcometext">${card
-        ? 'Al pagar, Prism completa el número, el vencimiento y el código, también adentro del recuadro de Mercado Pago o de Stripe. Se guardan cifradas con tu cuenta de Windows.'
+        ? 'Para tenerlas a mano al pagar: copiás el número, el vencimiento o el código desde acá. Prism nunca las completa en una página. Se guardan cifradas con tu cuenta de Windows.'
         : 'Cuando entres a un sitio, Prism te ofrece guardarla, y la próxima vez la completa. Se guardan cifradas con tu cuenta de Windows.'}</div>
       <div class="pr-pass__welcomeactions">
         <button class="op-btn op-btn--primary" data-a="import"><i data-icon="download"></i> Importar de Proton Pass</button>
@@ -453,7 +453,7 @@ function cardHTML(it) {
   return `
     ${headHTML(it, BRANDS[it.brand] || '')}
     <div class="pr-pass__card">${fields.join('')}</div>
-    ${tailHTML(it, 'Último pago completado')}`;
+    ${tailHTML(it, 'Último número copiado')}`;
 }
 
 /* ── Un código de doble factor ───────────────────────────────────────────── */
@@ -699,9 +699,9 @@ async function copyField(field, b = null) {
   const done = await api.pass.copy(it.id, field).catch(() => false);
   if (!done) return;
   if (b) flashCopied(b);
-  /* Copiar un código lo anota como usado, pero no repinta la vista: el fundido
+  /* Copiar un código o el número de una tarjeta lo anota como usado, pero no repinta la vista: el fundido
      se llevaría el tilde del botón. La fecha se ve la próxima vez. */
-  if (field === 'code') it.lastUsedAt = Date.now();
+  if (field === 'code' || field === 'number') it.lastUsedAt = Date.now();
   const SECRET = { password: 'Contraseña copiada', number: 'Número copiado', cvv: 'Código copiado', pin: 'PIN copiado', secret: 'Clave copiada', code: 'Código copiado' };
   const PLAIN = { username: 'Usuario copiado', email: 'Correo copiado', holder: 'Titular copiado', expiry: 'Vencimiento copiado', account: 'Cuenta copiada' };
   if (SECRET[field]) say(`${SECRET[field]}: se borra del portapapeles en 45 s`, { icon: 'copy' });

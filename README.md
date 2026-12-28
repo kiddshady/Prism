@@ -88,6 +88,10 @@ npm run release # publica en GitHub (ver abajo)
   de Tessera, el QR de «Transferir cuentas» de Google Authenticator y los
   códigos que Proton Pass guarda adentro de cada login. La clave nunca llega a
   la interfaz: el código se calcula en el proceso principal.
+- **Tarjetas**: se guardan en la misma bóveda y se copian desde la llave (el
+  número, el vencimiento, el código). Prism nunca las completa en una página, a
+  propósito. Lo secreto que se copia se borra del portapapeles a los 45 s y no
+  queda en el historial de Windows (Win+V).
 - **Respaldo de contraseñas, tarjetas y códigos**: la bóveda se cifra con la cuenta de
   Windows, así que su archivo no se abre en otra compu. El respaldo (Ajustes →
   Contraseñas, tarjetas y códigos) es una copia aparte, cifrada con una clave tuya, en
@@ -267,7 +271,7 @@ iframes de otro sitio: `input-event` no los ve, y el botón oficial de Google,
 que vive en uno, quedaba bloqueado como ventana emergente. `test/login.cjs`
 prueba las tres cosas, con el autenticador virtual de Chromium.
 
-La lista para completar contraseñas y tarjetas no está en la página: la
+La lista para completar contraseñas no está en la página: la
 dibuja Prism en una vista propia, encima (`src/fill.cjs`), así la página
 no la puede leer, estilar ni tapar. Y la interfaz de Prism no se carga
 como `file://` sino por su esquema, `prism-ui://app` (`src/ui-protocol.cjs`):
@@ -414,7 +418,7 @@ src/
   downloads.cjs       Descargas.
   capture.cjs         Capturas: lo visible y la página entera, por tramos cosidos.
   card.cjs            La tarjeta de la esquina: un aviso que flota sobre la página.
-  fill.cjs            La lista de contraseñas y tarjetas: una vista propia sobre el campo.
+  fill.cjs            La lista de contraseñas: una vista propia sobre el campo.
   backup.cjs          El respaldo de la bóveda: su cifrado, las copias por día. Pura, con tests.
   totp.cjs            Los códigos de doble factor: TOTP, otpauth:// y el QR de Google. Pura, con tests.
   qr.cjs              Leer un QR de una imagen o del portapapeles (jsQR).

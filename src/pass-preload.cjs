@@ -1,12 +1,12 @@
 'use strict';
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   PRISM — preload de las páginas: contraseñas y tarjetas
-   Corre en cada frame de cada página, en el mundo aislado del preload: la
-   página no ve este código ni `ipcRenderer`, aunque comparten el DOM. Hace
-   tres cosas:
+   PRISM — preload de las páginas: contraseñas
+   Corre en el documento principal de cada página, en el mundo aislado del
+   preload: la página no ve este código ni `ipcRenderer`, aunque comparten el
+   DOM. Hace dos cosas:
 
-   · Completar contraseñas (solo el documento principal). Al enfocar un campo
+   · Completar contraseñas. Al enfocar un campo
      de login, si Prism tiene contraseñas para ESTE sitio, pide la lista
      debajo del campo. Elegir una completa usuario y contraseña. La contraseña
      recién viaja cuando se elige (y el proceso principal vuelve a chequear el
@@ -14,20 +14,15 @@
      La lista no está en la página: la dibuja Prism en una vista propia,
      encima (src/fill.cjs), donde la página no la ve, no la estila ni la tapa.
 
-   · Completar tarjetas (en cualquier frame). Un checkout suele poner el
-     número en un iframe chiquito del procesador de pago: el iframe avisa
-     hacia arriba dónde está su campo (postMessage, de frame en frame, cada
-     uno sumando dónde está su iframe) y la lista la pide el documento
-     principal. Las flechas y el Enter llegan desde el
-     iframe por el proceso principal. Elegir hace que el proceso principal
-     mande la tarjeta a los frames que corresponden, y cada uno completa los
-     campos de tarjeta que tiene (src/passwords.cjs decide cuáles).
-
    · Ofrecer guardar contraseñas. Un envío (submit, Enter, un clic en un
      botón) anota lo que había en los campos; se ofrece guardar recién cuando
      la página se va o el campo de contraseña desaparece. Así un clic en
      "mostrar contraseña" no pregunta nada, y un login fallido (que deja el
-     campo ahí) tampoco. Las tarjetas nunca se ofrecen guardar.
+     campo ahí) tampoco.
+
+   Las tarjetas no se completan nunca, a propósito: se escriben a mano o se
+   copian desde la bóveda. Acá solo se reconocen sus campos, para que el código
+   de seguridad no pase por una contraseña ni el número por un usuario.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 const { ipcRenderer } = require('electron');
@@ -41,7 +36,6 @@ const USERISH = /user|e-?mail|login|correo|usuario|identifier|account|cuenta|dni
 /** Una búsqueda que nombra lo que busca («Buscar correo») no es un usuario. */
 const SEARCHY = /search|buscar|b[uú]squeda|query|consulta|filtr/i;
 const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-const selectSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
 
 const isInput = (el) => el instanceof HTMLInputElement;
 function visible(el) {
@@ -56,200 +50,37 @@ function setValue(el, v) {
   if (!el || v == null) return;
   // El setter del prototipo, no `el.value =`: si la página es React, su
   // rastreador de valor tiene que ver la diferencia y disparar onChange.
-  (el instanceof HTMLSelectElement ? selectSetter : inputSetter).call(el, v);
+  inputSetter.call(el, v);
   el.dispatchEvent(new Event('input', { bubbles: true }));
   el.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-/* ── Qué campo de tarjeta es cada uno ──────────────────────────────────── */
+/* ── Los campos de tarjeta ─────────────────────────────────────────────── */
 
-/** Lo que dice el autocomplete estándar, que es lo primero que se mira. */
-const CC_AC = {
-  'cc-number': 'number', 'cc-csc': 'cvv', 'cc-exp': 'exp', 'cc-exp-month': 'month', 'cc-exp-year': 'year',
-  'cc-name': 'name', 'cc-given-name': 'given', 'cc-family-name': 'family', 'cc-type': 'type',
-};
-/** Si no lo dice: el nombre, el id, la etiqueta y el placeholder, en castellano y en inglés. */
+/* Si el autocomplete estándar (cc-number, cc-csc…) no lo dice: el nombre, el
+   id, la etiqueta y el placeholder, en castellano y en inglés. */
 const CC_RX = [
-  ['number', /card.?num|cardnumber|cc.?num|num(ero)?.?(de.?la.?)?tarj|tarjeta.?num|card.?no\b|cardno|credit.?card|debit.?card/i],
-  ['cvv', /cvv|cvc|\bcsc\b|cvn|security.?code|c[oó]d(igo)?.?(de.?)?seg|card.?code|securitycode|verification.?(code|number)/i],
-  ['month', /(exp|venc|valid).{0,12}(month|mes|\bmm\b)|(month|mes).{0,12}(exp|venc)|cc.?month|card.?month/i],
-  ['year', /(exp|venc|valid).{0,12}(year|a[nñ]i?o|\byy\b|\baa\b)|(year|a[nñ]i?o).{0,12}(exp|venc)|cc.?year|card.?year/i],
-  ['exp', /expir|exp.?date|\bexp\b|venc|valid.?(thru|until|hasta)|caducidad|\bmm\s*\/\s*(aa|yy)/i],
-  ['name', /card.?holder|holder.?name|titular|name.?on.?card|nombre.{0,20}tarjeta|cc.?name/i],
+  /card.?num|cardnumber|cc.?num|num(ero)?.?(de.?la.?)?tarj|tarjeta.?num|card.?no\b|cardno|credit.?card|debit.?card/i,
+  /cvv|cvc|\bcsc\b|cvn|security.?code|c[oó]d(igo)?.?(de.?)?seg|card.?code|securitycode|verification.?(code|number)/i,
+  /(exp|venc|valid).{0,12}(month|mes|\bmm\b)|(month|mes).{0,12}(exp|venc)|cc.?month|card.?month/i,
+  /(exp|venc|valid).{0,12}(year|a[nñ]i?o|\byy\b|\baa\b)|(year|a[nñ]i?o).{0,12}(exp|venc)|cc.?year|card.?year/i,
+  /expir|exp.?date|\bexp\b|venc|valid.?(thru|until|hasta)|caducidad|\bmm\s*\/\s*(aa|yy)/i,
+  /card.?holder|holder.?name|titular|name.?on.?card|nombre.{0,20}tarjeta|cc.?name/i,
 ];
 /** Lo que se parece pero no es: el DNI del titular, su correo, su dirección. */
 const NOT_CC = /doc|dni|cuit|cuil|identif|e-?mail|correo|phone|tel[eé]fono|celular|zip|postal|address|direcci|calle|ciudad|city/i;
-const CC_TYPES = new Set(['text', 'tel', 'number', 'password', 'month', 'search']);
 
 function describe(el) {
   const label = el.labels?.[0]?.textContent || el.closest?.('label')?.textContent || '';
   return `${el.name} ${el.id} ${el.getAttribute('aria-label') || ''} ${el.getAttribute('placeholder') || ''} ${el.getAttribute('data-testid') || ''} ${label}`.slice(0, 400);
 }
 
-/** Qué campo de tarjeta es (number, cvv, exp, month, year, name, given, family, type) o null. */
-function ccKind(el) {
-  const select = el instanceof HTMLSelectElement;
-  if (!select && !(isInput(el) && CC_TYPES.has(el.type) && !el.readOnly)) return null;
-  if (el.disabled) return null;
-  for (const t of (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/)) if (CC_AC[t]) return CC_AC[t];
+/** Si un campo es de una tarjeta: el número, el código, el vencimiento, el titular. */
+function isCardField(el) {
+  if ((el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).some((t) => /^cc-/.test(t))) return true;
   const text = describe(el);
-  if (NOT_CC.test(text)) return null;
-  for (const [k, rx] of CC_RX) if (rx.test(text)) return k;
-  const ph = el.getAttribute('placeholder') || '';
-  if (/^\s*(\d{4}[\s-]?){3}\d{1,4}\s*$/.test(ph)) return 'number';
-  if (/^\s*mm\s*\/\s*(aa|yy|aaaa|yyyy)\s*$/i.test(ph)) return 'exp';
-  return null;
-}
-const isCardField = (el) => !!el && !!ccKind(el) && visible(el);
-
-/* ── Completar una tarjeta ─────────────────────────────────────────────── */
-
-const pad2 = (n) => String(n).padStart(2, '0');
-const maxLen = (el) => (isInput(el) && el.maxLength > 0 ? el.maxLength : 0);
-const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-
-/** Elige en un <select> la opción que coincide con alguna de las pruebas. */
-function pick(el, test) {
-  const opt = [...el.options].find((o) => !o.disabled && test(o.value.trim().toLowerCase(), o.textContent.trim().toLowerCase()));
-  if (opt) setValue(el, opt.value);
-}
-const leadNum = (s) => Number((s.match(/^\d+/) || [])[0]);
-
-function putMonth(el, m) {
-  if (el instanceof HTMLSelectElement) {
-    pick(el, (v, t) => Number(v) === m || leadNum(t) === m || t.startsWith(MESES[m - 1]) || t.startsWith(MONTHS[m - 1]));
-  } else setValue(el, maxLen(el) === 1 ? String(m) : pad2(m));
-}
-function putYear(el, y) {
-  const yy = String(y).slice(2);
-  if (el instanceof HTMLSelectElement) {
-    pick(el, (v, t) => v === String(y) || v === yy || t === String(y) || t === yy);
-  } else {
-    const short = maxLen(el) === 2 || /^\s*(aa|yy)\s*$/i.test(el.placeholder || '');
-    setValue(el, short ? yy : String(y));
-  }
-}
-/** Vencimiento en un solo campo, con el formato que el campo espera. */
-function expText(el, m, y) {
-  const yyyy = String(y);
-  if (el.type === 'month') return `${yyyy}-${pad2(m)}`;
-  const ph = (el.placeholder || '').toLowerCase();
-  const ml = maxLen(el);
-  const spaced = / \/ /.test(ph);
-  const long = /aaaa|yyyy/.test(ph) || (ml >= 7 && !spaced) || ml >= 9;
-  const sep = ml === 4 || (ml === 6 && long) ? '' : spaced ? ' / ' : '/';
-  return `${pad2(m)}${sep}${long ? yyyy : yyyy.slice(2)}`;
-}
-
-let cardEl = null;      // el último campo de tarjeta enfocado en este frame
-/* La lista de un campo de un iframe, en el documento principal (se define
-   abajo, adentro de su bloque: en modo estricto una función de bloque no se
-   ve desde afuera). */
-let openRemote = () => {};
-
-function fillCard(card, mine) {
-  // En el frame donde se eligió, el formulario de ese campo; en los demás, todo.
-  const scope = (mine && cardEl?.isConnected && (cardEl.form || cardEl.closest('form'))) || document;
-  const fields = [...scope.querySelectorAll('input, select')].filter(visible).map((el) => ({ el, k: ccKind(el) })).filter((f) => f.k);
-  const [given, ...rest] = String(card.holder || '').split(/\s+/);
-  const nums = fields.filter((f) => f.k === 'number');
-  // El número partido en cuatro cajitas de a cuatro.
-  if (nums.length > 1 && nums.every((f) => maxLen(f.el) > 0 && maxLen(f.el) <= 6)) {
-    let at = 0;
-    for (const f of nums) { setValue(f.el, card.number.slice(at, at + maxLen(f.el))); at += maxLen(f.el); }
-  } else nums.forEach((f) => setValue(f.el, card.number));
-  for (const { el, k } of fields) {
-    if (k === 'cvv' && card.cvv) setValue(el, card.cvv);
-    else if (k === 'name' && card.holder) setValue(el, card.holder);
-    else if (k === 'given' && given) setValue(el, given);
-    else if (k === 'family' && rest.length) setValue(el, rest.join(' '));
-    else if (card.month && k === 'month') putMonth(el, card.month);
-    else if (card.year && k === 'year') putYear(el, card.year);
-    else if (card.month && k === 'exp') {
-      if (el instanceof HTMLSelectElement) pick(el, (v, t) => [v, t].some((s) => s.replace(/\s/g, '') === expText({ placeholder: '' }, card.month, card.year)));
-      else setValue(el, expText(el, card.month, card.year));
-    } else if (k === 'type' && card.brand && el instanceof HTMLSelectElement) {
-      const b = card.brand.toLowerCase().split(' ')[0];
-      pick(el, (v, t) => v.includes(b) || t.includes(b));
-    }
-  }
-}
-ipcRenderer.on('pay:put', (_e, card, mine) => { if (card?.number) fillCard(card, mine); });
-
-/* ── Tarjetas en un iframe: la lista se cuelga arriba ──────────────────── */
-
-/* El rectángulo de un campo, pasado de iframe en iframe hasta el documento
-   principal. Cada frame suma dónde está, adentro suyo, el iframe que le
-   habló. El mensaje lo ve también la página (solo trae un rectángulo): lo que
-   importa viaja por el proceso principal. */
-addEventListener('message', (e) => {
-  const d = e.data;
-  if (!d || d.prismPay !== 'anchor' || !e.source || e.source === window) return;
-  const r = d.rect || {};
-  if (![r.x, r.y, r.w, r.h].every(Number.isFinite)) return;
-  const frameEl = [...document.querySelectorAll('iframe, frame')].find((f) => f.contentWindow === e.source);
-  if (!frameEl) return;
-  const fr = frameEl.getBoundingClientRect();
-  const cs = getComputedStyle(frameEl);
-  /* Adentro de su iframe, diga lo que diga: si no, uno podía colgar la lista
-     debajo del campo de otro. */
-  const x = Math.min(Math.max(0, r.x), frameEl.clientWidth);
-  const y = Math.min(Math.max(0, r.y), frameEl.clientHeight);
-  const rect = {
-    x: x + fr.left + frameEl.clientLeft + parseFloat(cs.paddingLeft || 0),
-    y: y + fr.top + frameEl.clientTop + parseFloat(cs.paddingTop || 0),
-    w: Math.min(Math.max(0, r.w), frameEl.clientWidth - x), h: Math.min(Math.max(0, r.h), frameEl.clientHeight - y),
-  };
-  if (IS_TOP) openRemote(rect);
-  else parent.postMessage({ prismPay: 'anchor', rect }, '*');
-});
-
-if (!IS_TOP) {
-  let state = 0;        // la lista de arriba: 0 cerrada · 1 abierta · 2 abierta con una elegida
-  let seq = 0;
-  ipcRenderer.on('pay:open', (_e, s) => { state = Number(s) || 0; });
-
-  async function openCard(el) {
-    const n = ++seq;
-    cardEl = el;
-    const found = await ipcRenderer.invoke('pay:query').catch(() => []);
-    if (n !== seq || document.activeElement !== el || !found.length) return;
-    const r = el.getBoundingClientRect();
-    parent.postMessage({ prismPay: 'anchor', rect: { x: r.left, y: r.top, w: r.width, h: r.height } }, '*');
-  }
-
-  /* Solo si al campo llegó la persona: con un clic o con Tab. El foco que se
-     da el iframe solo (o un focusin inventado) no pide nada. */
-  let hand = 0;         // el último clic de la persona en este iframe
-  document.addEventListener('focusin', (e) => {
-    if (e.isTrusted && Date.now() - hand < 1000 && isCardField(e.target)) openCard(e.target);
-  }, true);
-  document.addEventListener('keyup', (e) => {
-    // El Tab se aprieta en el campo de antes y se suelta en este.
-    if (e.isTrusted && e.key === 'Tab' && !state && isCardField(document.activeElement)) openCard(document.activeElement);
-  }, true);
-  document.addEventListener('focusout', (e) => {
-    if (e.target !== cardEl) return;
-    seq++;
-    state = 0;
-    ipcRenderer.send('pay:blur');
-  }, true);
-  document.addEventListener('pointerdown', (e) => {
-    if (!e.isTrusted) return;
-    hand = Date.now();
-    if (e.target === document.activeElement && !state && isCardField(e.target)) openCard(e.target);
-  }, true);
-  document.addEventListener('keydown', (e) => {
-    if (!e.isTrusted || !state || e.target !== cardEl) return;
-    if (!['ArrowDown', 'ArrowUp', 'Enter', 'Escape', 'Tab'].includes(e.key)) return;
-    // El Enter es de la lista si hay una fila elegida; si no, sigue siendo del formulario.
-    if (e.key.startsWith('Arrow') || (e.key === 'Enter' && state === 2)) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    }
-    ipcRenderer.send('pay:key', e.key);
-  }, true);
+  if (NOT_CC.test(text)) return false;
+  return CC_RX.some((rx) => rx.test(text)) || /^\s*(\d{4}[\s-]?){3}\d{1,4}\s*$/.test(el.getAttribute('placeholder') || '');
 }
 
 /* ═══ El documento principal ═══════════════════════════════════════════════ */
@@ -265,7 +96,7 @@ if (IS_TOP) {
   const wasPw = new WeakSet();
   const markPw = () => { for (const el of document.querySelectorAll('input[type=password]')) wasPw.add(el); };
   const isShownPw = (el) => el.type === 'text' && wasPw.has(el);
-  const isPw = (el) => isInput(el) && (el.type === 'password' || isShownPw(el)) && visible(el) && !ccKind(el);
+  const isPw = (el) => isInput(el) && (el.type === 'password' || isShownPw(el)) && visible(el) && !isCardField(el);
   // En la captura: antes de que el ojo de la página cambie nada.
   for (const type of ['focusin', 'pointerdown', 'click']) document.addEventListener(type, markPw, true);
   /** Un buscador (el de Gmail dice «Buscar correo»): ni usuario ni candidato a serlo. */
@@ -318,79 +149,54 @@ if (IS_TOP) {
   /** Si un campo es de login: una contraseña, su usuario, o el correo solo del primer paso. */
   function isLoginField(el) {
     if (isPw(el)) return true;
-    if (!isTexty(el) || ccKind(el)) return false;
+    if (!isTexty(el) || isCardField(el)) return false;
     const pws = pwFields();
     if (pws.length) return pws.some((p) => userFieldFor(p) === el);
     return isUserish(el);
   }
-  const kindFor = (el) => (isCardField(el) ? 'card' : isLoginField(el) ? 'login' : null);
 
   /* ── La lista ────────────────────────────────────────────────────────── */
 
   /* La dibuja Prism en una vista propia, encima de la página (src/fill.cjs):
      acá ya no se pinta nada. Vivía en el DOM de la página, en un shadow root
      cerrado: la página no leía las filas, pero podía volver invisible la
-     lista o taparla y hacerte elegir una tarjeta con un click que creías dar
-     en otra cosa. Acá queda lo que solo la página sabe: dónde está el campo
+     lista o taparla y hacerte elegir con un click que creías dar en otra
+     cosa. Acá queda lo que solo la página sabe: dónde está el campo
      y qué teclas se aprietan. */
 
-  /* anchor: dónde se cuelga. { el, rect, remote } — remote es un campo de un
-     iframe: no hay elemento acá, solo su rectángulo. */
+  /** El campo del que cuelga la lista, o null si está cerrada. */
   let anchor = null; let items = []; let active = -1; let openSeq = 0; let rafId = 0;
   /** El número con que se pidió la lista que está a la vista: lo que vuelve de Prism tiene que traerlo. */
   let shownSeq = 0;
 
-  const rectOf = (a) => { const r = a.rect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
+  const rectOf = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
 
   function place() {
     if (!anchor) return;
-    if (anchor.el && (!anchor.el.isConnected || !visible(anchor.el))) { close(); return; }
+    if (!visible(anchor)) { close(); return; }
     ipcRenderer.send('fill:move', { seq: shownSeq, rect: rectOf(anchor) });
   }
   const schedule = () => { cancelAnimationFrame(rafId); rafId = requestAnimationFrame(place); };
-
-  /** Al iframe que tiene el foco: si la lista está abierta y si hay una fila elegida. */
-  const tellRemote = () => { if (anchor?.remote) ipcRenderer.send('pay:open', active >= 0 ? 2 : 1); };
 
   /** `echo`: avisarle a la lista (no hace falta si el cambio vino de ella, del mouse). */
   function setActive(i, { echo = true } = {}) {
     active = i;
     if (echo) ipcRenderer.send('fill:active', { seq: shownSeq, i });
-    tellRemote();
   }
 
-  function show(where, found, k) {
-    anchor = where;
+  async function open(el) {
+    const seq = ++openSeq;
+    const found = await ipcRenderer.invoke('pass:page-query').catch(() => []);
+    if (seq !== openSeq || document.activeElement !== el || !found.length) return;
+    anchor = el;
     items = found;
     active = -1;
     shownSeq = openSeq;
-    ipcRenderer.send('fill:show', { seq: shownSeq, kind: k, rect: rectOf(where), items: found });
-    tellRemote();
+    ipcRenderer.send('fill:show', { seq: shownSeq, rect: rectOf(el), items: found });
   }
-
-  async function open(el, k) {
-    const seq = ++openSeq;
-    if (k === 'card') cardEl = el;
-    const found = await ipcRenderer.invoke(k === 'card' ? 'pay:query' : 'pass:page-query').catch(() => []);
-    if (seq !== openSeq || document.activeElement !== el || !found.length) return;
-    show({ el, rect: () => el.getBoundingClientRect(), remote: false, kind: k }, found, k);
-  }
-
-  /* Un campo de tarjeta de un iframe: la lista la pide este documento (el
-     proceso principal la da solo si un iframe acaba de pedirla). */
-  openRemote = async (rect) => {
-    // El número recién se gasta con la lista en la mano: un mensaje de más no corta la de otro campo.
-    const seq = openSeq;
-    const found = await ipcRenderer.invoke('pay:menu').catch(() => []);
-    if (seq !== openSeq || !found.length) return;
-    openSeq++;
-    const r = new DOMRect(rect.x, rect.y, rect.w, rect.h);
-    show({ el: null, rect: () => r, remote: true, kind: 'card' }, found, 'card');
-  };
 
   function close() {
     openSeq++;
-    if (anchor?.remote) ipcRenderer.send('pay:open', 0);
     if (anchor) ipcRenderer.send('fill:hide', { seq: shownSeq });
     anchor = null;
   }
@@ -399,20 +205,15 @@ if (IS_TOP) {
 
   async function choose(i) {
     const it = items[i];
-    const a = anchor;
-    if (!it || !a) return;
+    const el = anchor;
+    if (!it || !el) return;
     close();
-    if (a.kind === 'card') {
-      await ipcRenderer.invoke('pay:fill', it.id, a.remote).catch(() => false);
-      a.el?.focus();
-      return;
-    }
     const cred = await ipcRenderer.invoke('pass:page-fill', it.id).catch(() => null);
     if (!cred) return;
-    const { user, pw } = around(a.el);
+    const { user, pw } = around(el);
     if (user && cred.login) setValue(user, cred.login);
     if (pw && cred.password) setValue(pw, cred.password);
-    a.el.focus();
+    el.focus();
   }
 
   /** Flechas, Enter, Escape y Tab sobre la lista abierta. true si la tecla fue de la lista. */
@@ -431,7 +232,6 @@ if (IS_TOP) {
   // La cerró Prism (otra pestaña, un menú del cromo, un click afuera): sin avisar de vuelta.
   ipcRenderer.on('fill:gone', (_e, seq) => {
     if (!anchor || seq !== shownSeq) return;
-    if (anchor.remote) ipcRenderer.send('pay:open', 0);
     anchor = null;
     openSeq++;
   });
@@ -444,11 +244,9 @@ if (IS_TOP) {
 
   document.addEventListener('focusin', (e) => {
     // El mismo campo que vuelve a tener el foco (la página lo recuperó de la lista): la lista sigue.
-    if (anchor?.el && e.target === anchor.el) return;
-    const k = kindFor(e.target);
-    if (k) open(e.target, k);
-    // Pasar a otro iframe no la cierra: si era de un iframe, la cierra su pay:blur.
-    else if (anchor && !(anchor.remote && /^i?frame$/i.test(e.target?.tagName || ''))) close();
+    if (anchor && e.target === anchor) return;
+    if (isLoginField(e.target)) open(e.target);
+    else if (anchor) close();
   }, true);
   /* El campo perdió el foco. Si fue un click en la página que no enfoca nada
      (el fondo, un texto), se cierra acá: para Prism la pestaña sigue con el
@@ -467,16 +265,15 @@ if (IS_TOP) {
     }, 0);
   }
   document.addEventListener('focusout', (e) => {
-    if (anchor?.el && e.target === anchor.el) lostFocus();
+    if (anchor && e.target === anchor) lostFocus();
   }, true);
   // Un clic en el campo que ya tenía el foco (y cuya lista se cerró) la vuelve a abrir.
   document.addEventListener('pointerdown', (e) => {
     if (!e.isTrusted || e.target !== document.activeElement || isOpen()) return;
-    const k = kindFor(e.target);
-    if (k) open(e.target, k);
+    if (isLoginField(e.target)) open(e.target);
   }, true);
   document.addEventListener('keydown', (e) => {
-    if (!isOpen() || !anchor.el || e.target !== anchor.el) return;
+    if (!isOpen() || e.target !== anchor) return;
     // Las teclas que mueven y eligen son de la persona: las que inventa la página no cuentan.
     if (!e.isTrusted) return;
     if (e.key === 'Enter' && active < 0) { close(); return; }
@@ -485,11 +282,8 @@ if (IS_TOP) {
       e.stopImmediatePropagation();
     }
   }, true);
-  ipcRenderer.on('pay:key', (_e, key) => { if (isOpen() && anchor.remote) onKey(key); });
-  // El iframe perdió el foco: como el focusout de arriba, Prism decide si fue un click en la lista.
-  ipcRenderer.on('pay:blur', () => { if (anchor?.remote) lostFocus(); });
-  addEventListener('scroll', () => { if (anchor?.remote) close(); else if (anchor) schedule(); }, true);
-  addEventListener('resize', () => { if (anchor?.remote) close(); else if (anchor) schedule(); });
+  addEventListener('scroll', () => { if (anchor) schedule(); }, true);
+  addEventListener('resize', () => { if (anchor) schedule(); });
 
   /* ── Ofrecer guardar ─────────────────────────────────────────────────── */
 

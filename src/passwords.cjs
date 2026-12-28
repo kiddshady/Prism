@@ -20,21 +20,10 @@
      página no puede pedir la contraseña de otro sitio aunque mienta.
 
    ── Tarjetas ───────────────────────────────────────────────────────────────
-   Una tarjeta no es de ningún sitio, así que no la cuida el sitio: la
-   cuidan tres cosas.
-   · Solo en páginas seguras: el frame que pide, y la página que lo contiene,
-     son https (o la compu misma, para probar).
-   · Solo con un gesto de verdad: completar exige un clic o un Enter de la
-     persona en esa pestaña, visto por el proceso principal (input-event). Un
-     renderer comprometido puede mandar cualquier IPC, pero no puede inventar
-     un clic del lado de Chromium.
-   · Solo a quien corresponde: el número viaja al frame donde se pidió, a los
-     del mismo sitio que él o que la página, y a los de los procesadores de
-     pago conocidos (el número de Stripe o Mercado Pago vive en su iframe).
-     Un iframe de publicidad en la misma página no recibe nada.
-   Los checkouts ponen el campo en un iframe chiquito: la lista no entra ahí.
-   Se dibuja en el documento principal, y el iframe le pasa por acá las
-   flechas, el Enter y el "me fui" (pay:key, pay:blur).
+   Se guardan acá, pero ninguna página las recibe: no hay ningún canal que le
+   lleve una a un sitio, ni con un clic de la persona. Para pagar se escriben a
+   mano o se copian desde el panel (pass:copy). Es a propósito: no sumar un
+   completado de tarjetas.
 
    ── Códigos de doble factor ────────────────────────────────────────────────
    Los de Tessera, en la misma bóveda. El código se calcula acá y el cromo
@@ -51,7 +40,7 @@
    pasa por acá una vez, al prenderlo o al restaurar, y no se guarda.
    ═══════════════════════════════════════════════════════════════════════════ */
 
-const { ipcMain, safeStorage, clipboard, dialog, shell } = require('electron');
+const { ipcMain, safeStorage, clipboard, ClipboardItem, dialog, shell } = require('electron');
 const fs = require('fs/promises');
 const path = require('path');
 const store = require('./store.cjs');
@@ -65,26 +54,8 @@ const windows = require('./windows.cjs');
 const CLIPBOARD_MS = 45 * 1000;
 /** Cuánto se recuerda el usuario del primer paso de un login en dos pasos. */
 const STEP_MS = 10 * 60 * 1000;
-/** Cuánto vale el campo de tarjeta enfocado para elegir de la lista. */
-const PAY_MS = 2 * 60 * 1000;
-/** Cuánto antes de completar tiene que haber un clic o un Enter de verdad. */
-const GESTURE_MS = 1500;
-
-/** Procesadores de pago que ponen los campos de la tarjeta en su propio iframe. */
-const PAY_SITES = new Set([
-  'stripe.com', 'mercadopago.com', 'mercadopago.com.ar', 'mercadolibre.com', 'mercadolibre.com.ar', 'mlstatic.com',
-  'braintreegateway.com', 'braintree-api.com', 'paypal.com', 'adyen.com', 'checkout.com', 'squareup.com',
-  'squarecdn.com', 'recurly.com', 'chargebee.com', 'paddle.com', 'dlocal.com', 'decidir.com', 'mobbex.com',
-  'payway.com.ar', 'getnet.com.ar', 'worldpay.com', 'cybersource.com', 'authorize.net', 'spreedly.com',
-]);
-
-/** Una dirección segura para completar una tarjeta: https, o la compu misma. */
-function securePay(url) {
-  const host = V.hostOf(url);
-  if (!host) return false;
-  if (/^https:/i.test(url)) return true;
-  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.localhost');
-}
+/** Con esto al lado, Windows no guarda lo copiado en su historial (Win+V) ni lo sube a la nube. */
+const NO_HISTORY = 'electron application/osclipboard;format="ExcludeClipboardContentFromMonitorProcessing"';
 
 function createPasswords(ctx) {
   const seal = (s) => {
@@ -147,8 +118,7 @@ function createPasswords(ctx) {
 
   /* Sin dónde dibujar la lista no se contesta nada. En una ventanita, o en una
      página que se ve adentro de otra app, la lista estaba abierta igual y no se
-     veía: Flecha abajo y Enter le daban la tarjeta, con su código, a un campo
-     que decía «Buscar ciudad». */
+     veía: Flecha abajo y Enter completaban a ciegas. */
   const canShow = (wc) => !!windows.tabOf(wc.id)?.w.fill;
 
   ipcMain.handle('pass:page-query', (e) => {
@@ -174,133 +144,6 @@ function createPasswords(ctx) {
     const l = String(login || '').trim().slice(0, 300);
     if (!url || !l) return;
     steps.set(e.sender.id, { site: V.siteOf(V.hostOf(url)), login: l, at: Date.now() });
-  });
-
-  /* ── Tarjetas en las páginas ───────────────────────────────────────────── */
-
-  /** Cuándo fue el último clic o Enter de la persona, por pestaña. */
-  const gestures = new Map();   // wcId → ms
-  /** El campo de tarjeta enfocado, por pestaña: de qué frame y cuándo. */
-  const pays = new Map();       // wcId → { frame, url, at }
-  const watched = new WeakSet();
-  function watchInput(wc) {
-    if (watched.has(wc)) return;
-    watched.add(wc);
-    const id = wc.id;
-    const mark = () => gestures.set(id, Date.now());
-    wc.on('input-event', (_e, ev) => { if (ev.type === 'mouseUp' || ev.type === 'gestureTap') mark(); });
-    wc.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'Enter') mark(); });
-    wc.once('destroyed', () => { gestures.delete(id); pays.delete(id); });
-  }
-
-  /** El frame que habla, si es de una página de verdad y segura (también un iframe). */
-  function payFrame(e) {
-    const wc = e.sender;
-    if (!enabled() || windows.ofSender(e) || !windows.ofSession(wc.session)) return null;
-    const frame = e.senderFrame;
-    if (!frame || !canShow(wc) || !securePay(frame.url) || !securePay(wc.mainFrame.url)) return null;
-    return frame;
-  }
-  // Un frame que ya se fue tira al tocarlo: se lo toma como "no es el mismo".
-  const sameFrame = (a, b) => {
-    try { return !!a && !!b && a.processId === b.processId && a.routingId === b.routingId; } catch { return false; }
-  };
-  const isPayer = (url) => {
-    const s = V.siteOf(V.hostOf(url));
-    return [...PAY_SITES].some((p) => s === p || s.endsWith(`.${p}`));
-  };
-  /** El campo enfocado de esta pestaña, si sigue vigente. */
-  function payOf(wc) {
-    const p = pays.get(wc.id);
-    if (!p || Date.now() - p.at > PAY_MS) return null;
-    try { if (p.frame.detached) return null; } catch { return null; }
-    return p;
-  }
-  const cardList = () => vault.cards().map((it) => ({
-    id: it.id, title: it.title, brand: V.brandName(V.brandOf(it.number)), last4: it.number.slice(-4), expiry: V.shortExpiry(it.expiry),
-  }));
-
-  /* El iframe que dice tener el foco tiene que tenerlo. Una publicidad
-     inventaba un `focusin` en un campo suyo mientras la persona completaba el
-     de la tienda, quedaba anotada como "el campo enfocado" y recibía la
-     tarjeta. El aviso del foco puede llegar un instante después del pedido. */
-  async function hasFocus(wc, frame) {
-    for (let i = 0; i < 10; i++) {
-      if (wc.isDestroyed()) return false;
-      if (sameFrame(wc.focusedFrame, frame)) return true;
-      await new Promise((r) => setTimeout(r, 20));
-    }
-    return false;
-  }
-
-  /* Se enfocó un campo de tarjeta (en la página o en un iframe). */
-  ipcMain.handle('pay:query', async (e) => {
-    const frame = payFrame(e);
-    if (!frame) return [];
-    const list = cardList();
-    if (!list.length) return [];
-    if (frame.parent && !(await hasFocus(e.sender, frame))) return [];
-    watchInput(e.sender);
-    pays.set(e.sender.id, { frame, url: frame.url, at: Date.now() });
-    return list;
-  });
-
-  /* El documento principal pide la lista para colgarla sobre el iframe que la
-     pidió. Una vez por pedido, y nunca si el campo enfocado es de la página:
-     un iframe que repite su mensaje no la mueve ni se la roba. */
-  ipcMain.handle('pay:menu', (e) => {
-    const frame = payFrame(e);
-    const p = payOf(e.sender);
-    if (!frame || frame.parent || !p || p.hung || sameFrame(p.frame, frame) || !sameFrame(e.sender.focusedFrame, p.frame)) return [];
-    p.hung = true;
-    return cardList();
-  });
-
-  /* Las flechas, el Enter y la salida del iframe, al documento principal. */
-  ipcMain.on('pay:key', (e, key) => {
-    const p = payOf(e.sender);
-    if (!p || !sameFrame(p.frame, e.senderFrame) || !['ArrowDown', 'ArrowUp', 'Enter', 'Escape', 'Tab'].includes(key)) return;
-    e.sender.mainFrame.send('pay:key', key);
-  });
-  ipcMain.on('pay:blur', (e) => {
-    const p = payOf(e.sender);
-    if (p && sameFrame(p.frame, e.senderFrame)) e.sender.mainFrame.send('pay:blur');
-  });
-  /* Y al revés: el iframe sabe si la lista está abierta (y si hay una fila
-     elegida), así sabe si un Enter es para la lista o para su formulario. */
-  ipcMain.on('pay:open', (e, state) => {
-    const p = payOf(e.sender);
-    if (!p || !e.senderFrame || e.senderFrame.parent || sameFrame(p.frame, e.senderFrame)) return;
-    try { p.frame.send('pay:open', Number(state) || 0); } catch { /* el iframe ya no está */ }
-  });
-
-  /* Elige siempre el documento principal. `remote`: la lista colgaba de un
-     campo de un iframe, y va a ese; si no, era de un campo de la página, y el
-     último iframe que haya pedido la lista no pinta nada. */
-  ipcMain.handle('pay:fill', (e, id, remote) => {
-    const wc = e.sender;
-    const frame = payFrame(e);
-    const p = payOf(wc);
-    if (!frame || frame.parent || !p) return false;
-    if (remote ? sameFrame(p.frame, frame) || !sameFrame(wc.focusedFrame, p.frame) : !sameFrame(p.frame, frame)) return false;
-    if (Date.now() - (gestures.get(wc.id) || 0) > GESTURE_MS) return false;
-    const it = vault.get(String(id));
-    if (!it || !V.isCard(it)) return false;
-    const sites = new Set([V.siteOf(V.hostOf(p.url)), V.siteOf(V.hostOf(wc.mainFrame.url))]);
-    const card = {
-      holder: it.holder, number: it.number, cvv: it.cvv, brand: V.brandName(V.brandOf(it.number)),
-      month: it.expiry ? Number(it.expiry.slice(5, 7)) : 0, year: it.expiry ? Number(it.expiry.slice(0, 4)) : 0,
-    };
-    let sent = 0;
-    for (const f of wc.mainFrame.framesInSubtree) {
-      if (!securePay(f.url)) continue;
-      if (!sameFrame(f, p.frame) && !sites.has(V.siteOf(V.hostOf(f.url))) && !isPayer(f.url)) continue;
-      f.send('pay:put', card, sameFrame(f, p.frame));
-      sent++;
-    }
-    gestures.delete(wc.id);
-    vault.markUsed(it.id).then(changed);
-    return sent > 0;
   });
 
   /* ── "¿Guardar la contraseña?" ─────────────────────────────────────────── */
@@ -517,7 +360,8 @@ function createPasswords(ctx) {
 
   /* Copiar pasa por acá y no por el portapapeles del cromo: así la contraseña
      no viaja a la interfaz, y a los 45 s se borra si seguía siendo ella. Lo
-     mismo con el número, el código y el PIN de una tarjeta. */
+     mismo con el número, el código y el PIN de una tarjeta. Tampoco queda en
+     el historial de Windows (Win+V), que borrar el portapapeles no limpia. */
   const COPY = { login: ['username', 'email', 'password'], card: ['holder', 'number', 'expiry', 'cvv', 'pin'], totp: ['account', 'secret', 'code'] };
   let clipTimer = null;
   chrome('pass:copy', async (id, field) => {
@@ -525,11 +369,13 @@ function createPasswords(ctx) {
     if (!it || !COPY[kindOf(it)].includes(field)) return false;
     const value = field === 'expiry' ? V.shortExpiry(it.expiry) : field === 'code' ? vault.code(it.id)?.code : it[field];
     if (!value) return false;
-    await clipboard.writeText(value);
-    // Sin avisar el cambio: el panel abierto se repintaría y se llevaría el tilde de copiado.
-    if (field === 'code') vault.markUsed(it.id);
     // El código también se va: a los 45 s ya no sirve, y en el portapapeles sobra.
-    if (SECRET[kindOf(it)].includes(field) || field === 'code') {
+    const secret = SECRET[kindOf(it)].includes(field) || field === 'code';
+    if (secret) await clipboard.write([new ClipboardItem({ 'text/plain': value, [NO_HISTORY]: new Blob(['1']) })]);
+    else await clipboard.writeText(value);
+    // Sin avisar el cambio: el panel abierto se repintaría y se llevaría el tilde de copiado.
+    if (field === 'code' || field === 'number') vault.markUsed(it.id);
+    if (secret) {
       clearTimeout(clipTimer);
       /* Desde Electron 44 leer el portapapeles es asíncrono: comparado sin
          esperar, era una promesa contra el texto, nunca igual, y lo copiado
@@ -645,11 +491,6 @@ function createPasswords(ctx) {
   });
 
   return {
-    /** Un click en la lista de Prism (fill.cjs) es un gesto de la persona en esa pestaña. */
-    markGesture(wc) {
-      watchInput(wc);
-      gestures.set(wc.id, Date.now());
-    },
     async load() {
       await vault.load();
       if (vault.broken) console.error('[pass] la bóveda no se pudo abrir:', vault.broken);

@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   PRISM — la lista de contraseñas y tarjetas (renderer/fill.html, src/fill.cjs)
+   PRISM — la lista de contraseñas (renderer/fill.html, src/fill.cjs)
    Vive en su propia vista, transparente, apoyada sobre la página. El aire
    alrededor (el padding del host) es donde cae la sombra: la vista es más
    grande que la lista por MARGIN de cada lado (fill.cjs).
