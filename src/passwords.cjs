@@ -308,6 +308,16 @@ function createPasswords(ctx) {
   let offerSeq = 0;
   let offerTimer = null;
 
+  /* Qué pestaña mostró un campo de contraseña al cargar, y cuándo. */
+  const logins = new Map();    // wcId → { site, at }
+  ipcMain.on('pass:page-login', (e) => {
+    const url = pageUrl(e);
+    if (!url) return;
+    const id = e.sender.id;
+    if (!logins.has(id)) e.sender.once('destroyed', () => logins.delete(id));
+    logins.set(id, { site: V.siteOf(V.hostOf(url)), at: Date.now() });
+  });
+
   ipcMain.on('pass:page-capture', (e, data = {}) => {
     const url = pageUrl(e);
     const password = String(data.password || '').slice(0, 4000);
@@ -327,23 +337,36 @@ function createPasswords(ctx) {
     if (mine.some((it) => it.password === password)) return;      // ya está, igual
     /* Actualizar pisa la anterior, así que solo la de este mismo host. El mismo
        usuario en otro subdominio puede ser otra cuenta (el campus y el webmail
-       de la facu), y perdía su contraseña. Sin usuario a la vista (la página
-       de cambiar la contraseña), la de este host o la única del sitio. */
+       de la facu), y perdía su contraseña. Sin usuario a la vista, la de este
+       host o la única del sitio, pero solo en la página de cambiarla: en un
+       login puede ser una segunda cuenta, y se pregunta de quién es. */
     const here = (list) => list.filter((it) => it.urls.some((u) => V.prettyHost(V.hostOf(u)) === V.prettyHost(host)));
     const unnamed = here(same).length ? here(same) : same;
     // Sin usuario a la vista, si es la de alguna de las que hay, ya está: no hay nada que guardar.
     if (!login && unnamed.some((it) => it.password === password)) return;
-    const target = login ? here(mine)[0] : unnamed.length === 1 ? unnamed[0] : null;
+    const target = login ? here(mine)[0] : data.change && unnamed.length === 1 ? unnamed[0] : null;
 
     offer = { id: ++offerSeq, kind: target ? 'update' : 'save', itemId: target?.id || null, url, host: V.prettyHost(host), site, login, password };
     /* Se espera un poco: casi siempre el envío navega, y la pregunta cae
-       mejor sobre la página a la que se llegó que sobre la que se va. */
+       mejor sobre la página a la que se llegó que sobre la que se va. Si esa
+       página vuelve a pedir la contraseña, era la equivocada: no se ofrece
+       (y "Actualizar" no pisa la buena con ella). */
     clearTimeout(offerTimer);
     const o = offer;
-    offerTimer = setTimeout(() => {
+    const wc = e.sender;
+    const at = Date.now();
+    let late = false;
+    const show = () => {
       if (offer !== o) return;
-      ctx.send('pass:offer', { id: o.id, kind: o.kind, host: o.host, login: o.login, title: o.itemId ? vault.get(o.itemId)?.title : '' });
-    }, 900);
+      if (!wc.isDestroyed() && wc.isLoadingMainFrame() && Date.now() - at < 8000) { late = true; offerTimer = setTimeout(show, 150); return; }
+      // Terminó de cargar recién: un momento más, para que cuente si pide la contraseña.
+      if (late) { late = false; offerTimer = setTimeout(show, 400); return; }
+      const again = logins.get(wc.id);
+      if (!data.change && again && again.site === site && again.at > at) { offer = null; return; }
+      const it = o.itemId && vault.get(o.itemId);
+      ctx.send('pass:offer', { id: o.id, kind: o.kind, host: o.host, login: o.login || (it ? V.loginOf(it) : ''), title: it ? it.title : '' });
+    };
+    offerTimer = setTimeout(show, 900);
   });
 
   /* ── Puerta del cromo ──────────────────────────────────────────────────── */

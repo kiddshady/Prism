@@ -65,9 +65,11 @@ console.log('\n1. Qué se ofrece guardar');
   });
   const url = 'https://sitio.com/entrar';
   let tab = 0;
-  const entra = async (login, password) => {
+  const entra = async (login, password, { change = false, again = false } = {}) => {
     offers.length = 0;
-    ipcMain.emit('pass:page-capture', { sender: { id: ++tab, session: {} }, senderFrame: { url, parent: null } }, { login, password });
+    const e = { sender: { id: ++tab, session: {}, once() {}, isDestroyed: () => false, isLoadingMainFrame: () => false }, senderFrame: { url, parent: null } };
+    ipcMain.emit('pass:page-capture', e, { login, password, change });
+    if (again) { await sleep(5); ipcMain.emit('pass:page-login', e); }
     await sleep(950);
     return offers[0] || null;
   };
@@ -76,7 +78,9 @@ console.log('\n1. Qué se ofrece guardar');
   await p.vault.save({ title: 'Sitio', username: 'fran', password: 'uno', urls: ['https://sitio.com'] });
   ok('la misma, no', (await entra('fran', 'uno')) === null);
   ok('la misma en una página que no muestra el usuario, tampoco', (await entra('', 'uno')) === null);
-  ok('otra sin usuario a la vista: actualizar la única que hay', (await entra('', 'nueva'))?.kind === 'update');
+  ok('otra sin usuario a la vista, al cambiarla: actualizar la única que hay', (await entra('', 'nueva', { change: true }))?.kind === 'update');
+  ok('en un login puede ser otra cuenta: guardar aparte', (await entra('', 'nueva'))?.kind === 'save');
+  ok('si la página la vuelve a pedir, no entró: no se ofrece', (await entra('fran', 'mala', { again: true })) === null);
   await p.vault.save({ title: 'Sitio', username: 'otra', password: 'dos', urls: ['https://sitio.com'] });
   ok('con dos cuentas y sin usuario a la vista, la de una de ellas no se guarda de nuevo', (await entra('', 'dos')) === null);
 

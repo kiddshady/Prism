@@ -127,6 +127,12 @@ function createWeb(ctx, { partition = 'persist:prism', private: priv = false } =
      de verdad lo tiene en todas. */
   web.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'chrome-preload.cjs') });
 
+  /* Y lo que en Chrome no molesta y acá sí: la ventana de Seguridad de Windows
+     pidiendo una llave en cada login, el selector de cuentas que Electron no
+     sabe mostrar, y los clicks en el botón de Google, que vive en un iframe
+     (src/login-preload.cjs). */
+  web.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'login-preload.cjs') });
+
   /* ── Ortografía en castellano (y en inglés) ────────────────────────────── */
   const avail = new Set(web.availableSpellCheckerLanguages || []);
   const langs = ['es-AR', 'es-419', 'es', 'en-US'].filter((l) => avail.has(l));
@@ -202,7 +208,14 @@ function createWeb(ctx, { partition = 'persist:prism', private: priv = false } =
   let pickerCalls = 0;
   /* Una página que se muestra adentro de otra app (embed.cjs) pregunta allá:
      en la ventana de Prism, que está escondida, no la vería nadie. */
-  const guestOf = (wc) => { const w = wc && windows.tabOf(wc.id)?.w; return w?.guest ? w : null; };
+  const guestOf = (wc) => {
+    if (!wc) return null;
+    const w = windows.tabOf(wc.id)?.w;
+    if (w) return w.guest ? w : null;
+    // La ventanita que abrió una de sus páginas (un login) no es una pestaña, pero pregunta en el mismo lugar.
+    const opened = (t) => (t.children || []).some((c) => !c.isDestroyed() && c.webContents.id === wc.id);
+    return windows.all().find((x) => x.guest && x.tabs.list.some(opened)) || null;
+  };
   function askScreen(wc, details, callback) {
     const origin = omni.originOf(details?.requestingUrl || details?.securityOrigin || wc?.getURL?.());
     if (!origin || !wc) return callback(false);

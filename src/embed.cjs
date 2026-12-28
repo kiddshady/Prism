@@ -303,7 +303,9 @@ function createGuest(ctx, { who, say, bye, tabs: saved, keep }) {
   let last = '';
   function remember() {
     clearTimeout(keepTimer);
-    const d = { active: Math.max(0, tabs.findIndex((t) => t.id === activeId)), list: tabs.filter((t) => t.url && t.url.length < 32_000).map((t) => ({ url: t.url, title: t.title, ico: shortIcon(t.favicon) })) };
+    // El lugar de la activa es entre las que se guardan: una vacía antes corría la cuenta.
+    const kept = tabs.filter((t) => t.url && t.url.length < 32_000);
+    const d = { active: Math.max(0, kept.findIndex((t) => t.id === activeId)), list: kept.map((t) => ({ url: t.url, title: t.title, ico: shortIcon(t.favicon) })) };
     const s = JSON.stringify(d);
     if (s !== last) { last = s; keep(d); }
   }
@@ -583,16 +585,19 @@ function createGuest(ctx, { who, say, bye, tabs: saved, keep }) {
         overrideBrowserWindowOptions: {
           backgroundColor: '#0c0c0e', autoHideMenuBar: true, width: w, height: h, show: false, alwaysOnTop: true,
           ...(place ? { x: Math.round(place.x + (place.w - w) / 2), y: Math.round(place.y + Math.max(0, (place.h - h) / 2)) } : {}),
-          webPreferences: { session: ctx.web, sandbox: true, contextIsolation: true, offscreen: false },
+          webPreferences: { session: ctx.web, sandbox: true, contextIsolation: true, nodeIntegrationInSubFrames: true, offscreen: false },
         },
       };
     });
     wc.on('did-create-window', (child, d) => {
       const c = child.webContents;
       const show = () => { if (!child.isDestroyed() && !child.isVisible() && !process.env.PRISM_SHOTS) child.show(); };
+      const opener = omni.bareHost(wc.getURL());
+      c.on('will-prevent-unload', (e) => e.preventDefault());
       const titled = () => {
         if (child.isDestroyed()) return;
-        const host = omni.bareHost(c.getURL());
+        // Vacía, lo que muestra lo escribió la que la abrió (tabs.cjs).
+        const host = omni.bareHost(c.getURL()) || opener;
         child.setTitle(host ? `${host} · ${c.getTitle()}` : c.getTitle());
       };
       t.children = [...(t.children || []).filter((x) => !x.isDestroyed()), child];
@@ -601,6 +606,7 @@ function createGuest(ctx, { who, say, bye, tabs: saved, keep }) {
       // Con la misma regla que la página: un clic adentro, una pestaña.
       let touched = 0;
       c.on('input-event', (_e, ev) => { if (ev.type === 'mouseUp' || ev.type === 'rawKeyDown' || ev.type === 'keyDown') touched = Date.now(); });
+      c.ipc.on('page:gesture', () => { touched = Date.now(); });
       c.setWindowOpenHandler((x) => {
         const asked = Date.now() - touched < GESTURE_MS;
         touched = 0;
@@ -658,7 +664,7 @@ function createGuest(ctx, { who, say, bye, tabs: saved, keep }) {
     if (name === 'page:mute') { if (wc) { t.muted = !t.muted; wc.setAudioMuted(t.muted); emit(); } return null; }
     if (name.startsWith('zoom:')) return zoom(t, name.slice(5));
     if (name === 'bookmark:toggle') {
-      if (!t?.url) return null;
+      if (!/^(https?|file):/i.test(t?.url || '')) return null;
       ctx.library.toggleBookmark({ url: t.url, title: t.title, favicon: t.favicon });
       windows.broadcast('library:changed');
       windows.all().forEach((w) => w.tabs?.emit());

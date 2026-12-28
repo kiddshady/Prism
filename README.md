@@ -254,6 +254,19 @@ Chromium que es, sin "Electron/": el login de Google rechaza a los que se
 identifican así. Y con la versión recortada como Chrome (`Chrome/152.0.0.0`):
 con el número de compilación entero, ScienceDirect bloquea sin captcha.
 
+**Las llaves de acceso que nadie pidió no llegan a Windows.** El login de
+Google pide una apenas carga (`mediation: 'conditional'`: "si hay, sugerila
+en el campo"). En Chrome eso lo atiende una capa que Electron no trae: acá
+se resolvía como un pedido común, y cada «Continuar con Google» abría la
+ventana de Seguridad de Windows. `src/login-preload.cjs` contesta los
+callados como Chrome cuando no tiene ninguna; los que se piden a la vista
+(«entrar con una llave», una llave física) siguen yendo a Windows.
+El mismo preload esconde FedCM (el selector de cuentas del navegador, que
+Electron anuncia y no puede mostrar) y le avisa a Prism de los clicks en
+iframes de otro sitio: `input-event` no los ve, y el botón oficial de Google,
+que vive en uno, quedaba bloqueado como ventana emergente. `test/login.cjs`
+prueba las tres cosas, con el autenticador virtual de Chromium.
+
 La lista para completar contraseñas y tarjetas no está en la página: la
 dibuja Prism en una vista propia, encima (`src/fill.cjs`), así la página
 no la puede leer, estilar ni tapar. Y la interfaz de Prism no se carga

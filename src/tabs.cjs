@@ -683,7 +683,8 @@ function createTabs(ctx) {
             height: 680,
             // En modo verificación (el humo) no aparece en la pantalla de quien está usando la compu.
             show: !process.env.PRISM_SHOTS,
-            webPreferences: { session: ctx.web, sandbox: true, contextIsolation: true },
+            // Los iframes también llevan los preloads de la sesión, como en una pestaña: no se hereda de la que la abre.
+            webPreferences: { session: ctx.web, sandbox: true, contextIsolation: true, nodeIntegrationInSubFrames: true },
           },
         };
       }
@@ -692,6 +693,8 @@ function createTabs(ctx) {
 
     wc.on('did-create-window', (child) => {
       watchGestures(child.webContents);
+      // Como en una pestaña: con `beforeunload`, la X no hacía nada y Prism no se podía cerrar.
+      child.webContents.on('will-prevent-unload', (e) => e.preventDefault());
       child.webContents.setWindowOpenHandler((details) => {
         if (activated(child.webContents)) return openAsTab(details, () => ({ active: true }));
         blockedPopup(t, details.url);
@@ -700,10 +703,12 @@ function createTabs(ctx) {
       child.webContents.on('dom-ready', () => growIfPdf(child));
       /* La ventanita no tiene barra de direcciones: el título dice de qué
          sitio es, primero, para que un login falso no pueda pasar por el de
-         Google con solo ponerse ese título. */
+         Google con solo ponerse ese título. Vacía no tiene sitio: lo que
+         muestra se lo escribió la página que la abrió, y dice el de ella. */
+      const opener = omni.bareHost(wc.getURL());
       const titled = () => {
         if (child.isDestroyed()) return;
-        const host = omni.bareHost(child.webContents.getURL());
+        const host = omni.bareHost(child.webContents.getURL()) || opener;
         const title = child.webContents.getTitle();
         child.setTitle(host ? `${host} · ${title}` : title);
       };
@@ -788,6 +793,8 @@ function createTabs(ctx) {
   function watchGestures(wc) {
     const id = wc.id;
     wc.on('input-event', (_e, ev) => { if (OPENS_ON_INPUT.has(ev.type)) gestures.set(id, Date.now()); });
+    // Los de un iframe de otro sitio no pasan por ahí: los cuenta su preload (login-preload.cjs).
+    wc.ipc.on('page:gesture', () => gestures.set(id, Date.now()));
     // Como en Chromium, el gesto es del documento: la página nueva no hereda el click de la anterior.
     wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) gestures.delete(id); });
     wc.once('destroyed', () => gestures.delete(id));

@@ -293,6 +293,21 @@ if (IS_TOP) {
     return cands.filter(isUserish).pop() || cands.pop() || null;
   }
 
+  /* La cuenta que se eligió antes, sin tipearla: Google la repite escondida al
+     lado de la contraseña. Sin ella la oferta no sabía de quién era, y la de
+     una segunda cuenta salía a pisar la de la primera. */
+  function hiddenUser(pw) {
+    const scope = pw.form || document;
+    const el = [...scope.querySelectorAll('input')].find((x) => {
+      if (x === pw || !x.value.trim() || !(TEXTY.has(x.type) || x.type === 'hidden') || isShownPw(x)) return false;
+      const ac = (x.getAttribute('autocomplete') || '').toLowerCase();
+      // «login» y «email» escondidos también son banderas del formulario (login=1): solo si traen un correo.
+      return ac.includes('username') || x.type === 'email' || /^(identifier|username)$/i.test(x.name)
+        || (/^(email|login|user)$/i.test(x.name) && x.value.includes('@'));
+    });
+    return el?.value.trim() || '';
+  }
+
   /** Usuario y contraseña alrededor de un campo de login (cualquiera puede faltar). */
   function around(el) {
     if (isPw(el)) return { user: userFieldFor(el), pw: el };
@@ -490,7 +505,7 @@ if (IS_TOP) {
     const key = `${p.login}\n${p.password}`;
     if (key === lastSent) return;
     lastSent = key;
-    ipcRenderer.send('pass:page-capture', { login: p.login, password: p.password });
+    ipcRenderer.send('pass:page-capture', { login: p.login, password: p.password, change: p.change });
   }
 
   /* Algunos sitios, para mostrarla, cambian el campo por otro: mientras la
@@ -509,7 +524,8 @@ if (IS_TOP) {
     }
     // En un cambio de contraseña (actual, nueva, repetir) la que vale es la última.
     const pw = pws[pws.length - 1];
-    pending = { login: userFieldFor(pws[0])?.value.trim() || '', password: pw.value, pw };
+    const change = pws.length > 1 || (pw.getAttribute('autocomplete') || '').toLowerCase().includes('new-password');
+    pending = { login: userFieldFor(pws[0])?.value.trim() || hiddenUser(pws[0]), password: pw.value, pw, change };
     clearInterval(watch);
     const t0 = Date.now();
     // Una SPA no navega: se nota que entró porque el campo desaparece.
@@ -537,4 +553,9 @@ if (IS_TOP) {
     if (p?.pw.type === 'password') setTimeout(() => { if (pending === p && p.pw.type === 'text') { clearInterval(watch); pending = null; } }, 0);
   }, true);
   addEventListener('pagehide', () => { if (pending) send(); close(); });
+
+  /* Una página nueva que vuelve a pedir la contraseña: el login de antes no
+     entró, y lo que se mandó no se ofrece guardar (passwords.cjs). */
+  const asks = () => { if (pwFields().length) ipcRenderer.send('pass:page-login'); };
+  addEventListener('DOMContentLoaded', () => { asks(); setTimeout(asks, 250); });
 }
